@@ -48,6 +48,23 @@
         </main>
     </div>
 
+    <div id="historyContextMenu" class="history-context-menu" role="menu" aria-label="历史记录操作" hidden>
+        <button id="historyRename" type="button" role="menuitem">重命名</button>
+    </div>
+
+    <dialog id="historyRenameDialog" class="history-rename-dialog" aria-labelledby="historyRenameHeading">
+        <form id="historyRenameForm">
+            <h2 id="historyRenameHeading">重命名记录</h2>
+            <label for="historyRenameInput">记录名称</label>
+            <input id="historyRenameInput" name="title" type="text" required autocomplete="off" aria-describedby="historyRenameError">
+            <p id="historyRenameError" class="history-rename-error" aria-live="polite" hidden></p>
+            <div class="history-rename-actions">
+                <button id="historyRenameCancel" type="button">取消</button>
+                <button id="historyRenameSave" type="submit">保存</button>
+            </div>
+        </form>
+    </dialog>
+
     <script src="js/script.js"></script>
 </body>
 </html>

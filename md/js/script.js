@@ -11,6 +11,17 @@ const historyClose = document.getElementById('historyClose');
 const historyList = document.getElementById('historyList');
 const historyStatus = document.getElementById('historyStatus');
 const historyResize = document.getElementById('historyResize');
+const historyContextMenu = document.getElementById('historyContextMenu');
+const historyRename = document.getElementById('historyRename');
+const historyRenameDialog = document.getElementById('historyRenameDialog');
+const historyRenameForm = document.getElementById('historyRenameForm');
+const historyRenameInput = document.getElementById('historyRenameInput');
+const historyRenameError = document.getElementById('historyRenameError');
+const historyRenameCancel = document.getElementById('historyRenameCancel');
+const historyRenameSave = document.getElementById('historyRenameSave');
+let contextHistoryItem = null;
+let renamingHistoryId = null;
+let savingHistoryName = false;
 
 // IndexedDB 保存文件原文，容量由浏览器管理，适合缓存较大的文本文件。
 const HISTORY_DB_NAME = 'universal-preview-history';
@@ -52,11 +63,21 @@ async function getHistoryRecords() {
     });
 }
 
-async function putHistoryRecord(record) {
+// 在同一事务中读取并更新，避免重新打开文件时覆盖刚保存的自定义名称。
+async function updateHistoryRecord(id, update) {
     const db = await openHistoryDb();
     return new Promise((resolve, reject) => {
         const transaction = db.transaction(HISTORY_STORE_NAME, 'readwrite');
-        transaction.objectStore(HISTORY_STORE_NAME).put(record);
+        const store = transaction.objectStore(HISTORY_STORE_NAME);
+        const request = store.get(id);
+        request.onsuccess = () => {
+            try {
+                store.put(update(request.result));
+            } catch (error) {
+                transaction.abort();
+                reject(error);
+            }
+        };
         transaction.oncomplete = resolve;
         transaction.onerror = () => reject(transaction.error);
         transaction.onabort = () => reject(transaction.error);
@@ -86,6 +107,7 @@ function setActiveHistoryId(id) {
 }
 
 async function refreshHistory() {
+    closeHistoryContextMenu();
     historyStatus.hidden = false;
     historyStatus.textContent = '正在读取历史记录...';
     try {
@@ -106,6 +128,8 @@ async function refreshHistory() {
             button.className = 'history-item';
             button.title = record.title;
             button.setAttribute('aria-label', `打开 ${record.title}`);
+            button.setAttribute('aria-haspopup', 'menu');
+            button.setAttribute('aria-controls', 'historyContextMenu');
             if (record.id === activeHistoryId) button.setAttribute('aria-current', 'true');
 
             const title = document.createElement('span');
@@ -143,13 +167,14 @@ async function refreshHistory() {
 
 async function saveRead(record) {
     try {
-        const previous = await getHistoryRecord(record.id);
         const now = Date.now();
-        await putHistoryRecord({
+        await updateHistoryRecord(record.id, (previous) => ({
             ...record,
+            title: previous?.customTitle ?? record.title,
+            customTitle: previous?.customTitle ?? record.customTitle,
             createdAt: previous?.createdAt ?? previous?.readAt ?? record.createdAt ?? now,
             readAt: now
-        });
+        }));
         if (!historyPanel.hidden) await refreshHistory();
     } catch (error) {
         historyStatus.hidden = false;
@@ -158,6 +183,7 @@ async function saveRead(record) {
 }
 
 function setHistoryOpen(open) {
+    if (!open) closeHistoryContextMenu();
     historyPanel.hidden = !open;
     historyToggle.setAttribute('aria-expanded', String(open));
     if (open) void refreshHistory();
@@ -191,6 +217,124 @@ historyList.addEventListener('click', async (event) => {
     } catch (error) {
         historyStatus.hidden = false;
         historyStatus.textContent = deleting ? '无法删除这条历史记录' : '无法打开这条历史记录';
+    }
+});
+
+function focusHistoryItem(id) {
+    const item = Array.from(historyList.children).find((entry) => entry.dataset.id === id);
+    (item?.querySelector('.history-item') || historyToggle).focus();
+}
+
+function closeHistoryContextMenu(restoreFocus = false) {
+    const item = contextHistoryItem;
+    historyContextMenu.hidden = true;
+    item?.classList.remove('context-selected');
+    item?.querySelector('.history-item').removeAttribute('aria-expanded');
+    contextHistoryItem = null;
+    if (restoreFocus && item?.isConnected) item.querySelector('.history-item').focus();
+}
+
+function openHistoryContextMenu(item, x, y) {
+    closeHistoryContextMenu();
+    contextHistoryItem = item;
+    item.classList.add('context-selected');
+    item.querySelector('.history-item').setAttribute('aria-expanded', 'true');
+    historyContextMenu.hidden = false;
+    const bounds = historyContextMenu.getBoundingClientRect();
+    historyContextMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8))}px`;
+    historyContextMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - bounds.height - 8))}px`;
+    historyRename.focus();
+}
+
+historyList.addEventListener('contextmenu', (event) => {
+    const item = event.target.closest('.history-entry');
+    if (!item) return;
+    event.preventDefault();
+    openHistoryContextMenu(item, event.clientX, event.clientY);
+});
+
+historyList.addEventListener('keydown', (event) => {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    const item = event.target.closest('.history-entry');
+    if (!item) return;
+    event.preventDefault();
+    const bounds = item.getBoundingClientRect();
+    openHistoryContextMenu(item, bounds.left + 12, bounds.bottom);
+});
+
+historyRename.addEventListener('click', () => {
+    if (!contextHistoryItem) return;
+    renamingHistoryId = contextHistoryItem.dataset.id;
+    historyRenameInput.value = contextHistoryItem.querySelector('.history-title').textContent;
+    closeHistoryContextMenu();
+    historyRenameError.hidden = true;
+    historyRenameInput.removeAttribute('aria-invalid');
+    historyRenameDialog.showModal();
+    historyRenameInput.focus();
+    historyRenameInput.select();
+});
+
+document.addEventListener('pointerdown', (event) => {
+    if (!historyContextMenu.contains(event.target)) closeHistoryContextMenu();
+});
+document.addEventListener('keydown', (event) => {
+    if (historyContextMenu.hidden) return;
+    if (event.key === 'Escape' || event.key === 'Tab') {
+        event.preventDefault();
+        closeHistoryContextMenu(true);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        historyRename.focus();
+    }
+});
+document.addEventListener('scroll', () => closeHistoryContextMenu(), true);
+window.addEventListener('resize', () => closeHistoryContextMenu());
+window.addEventListener('blur', () => closeHistoryContextMenu());
+
+historyRenameCancel.addEventListener('click', () => historyRenameDialog.close());
+historyRenameDialog.addEventListener('cancel', (event) => {
+    if (savingHistoryName) event.preventDefault();
+});
+historyRenameDialog.addEventListener('close', () => {
+    focusHistoryItem(renamingHistoryId);
+    renamingHistoryId = null;
+});
+historyRenameInput.addEventListener('input', () => {
+    historyRenameError.hidden = true;
+    historyRenameInput.removeAttribute('aria-invalid');
+});
+historyRenameForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (savingHistoryName || !renamingHistoryId) return;
+    const title = historyRenameInput.value.trim();
+    if (!title) {
+        historyRenameError.textContent = '请输入记录名称，不能只包含空格';
+        historyRenameError.hidden = false;
+        historyRenameInput.setAttribute('aria-invalid', 'true');
+        historyRenameInput.focus();
+        return;
+    }
+    savingHistoryName = true;
+    historyRenameInput.disabled = true;
+    historyRenameCancel.disabled = true;
+    historyRenameSave.disabled = true;
+    historyRenameSave.textContent = '保存中…';
+    try {
+        await updateHistoryRecord(renamingHistoryId, (record) => {
+            if (!record) throw new Error('这条历史记录已不存在，请取消后重新打开阅读历史');
+            return { ...record, title, customTitle: title };
+        });
+        await refreshHistory();
+        historyRenameDialog.close();
+    } catch (error) {
+        historyRenameError.textContent = `重命名失败：${error.message || '请检查浏览器存储设置后重试'}`;
+        historyRenameError.hidden = false;
+    } finally {
+        savingHistoryName = false;
+        historyRenameInput.disabled = false;
+        historyRenameCancel.disabled = false;
+        historyRenameSave.disabled = false;
+        historyRenameSave.textContent = '保存';
     }
 });
 
@@ -672,6 +816,8 @@ document.addEventListener('drop', function(event) {
 
 // 粘贴支持
 document.addEventListener('paste', function(event) {
+    // 在重命名输入框等可编辑区域中保留正常的粘贴行为。
+    if (event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
     const clipboardData = event.clipboardData;
     if (!clipboardData) return;
 
