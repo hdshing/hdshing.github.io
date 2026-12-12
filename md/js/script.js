@@ -28,6 +28,210 @@ const HISTORY_DB_NAME = 'universal-preview-history';
 const HISTORY_STORE_NAME = 'files';
 let historyDbPromise;
 let activeHistoryId = null;
+const noteEditor = document.getElementById('noteEditor');
+const noteTitle = document.getElementById('noteTitle');
+const noteSource = document.getElementById('noteSource');
+const noteSave = document.getElementById('noteSave');
+const noteSaveStatus = document.getElementById('noteSaveStatus');
+const noteLeaveDialog = document.getElementById('noteLeaveDialog');
+const noteLeaveSave = document.getElementById('noteLeaveSave');
+const noteLeaveDiscard = document.getElementById('noteLeaveDiscard');
+const noteLeaveCancel = document.getElementById('noteLeaveCancel');
+let activeNote = null;
+let markdownEditor;
+let editorReady;
+let noteSnapshot = null;
+let savingNote = false;
+let noteViewVersion = 0;
+
+function ensureNoteEditor() {
+    if (!editorReady) {
+        editorReady = new Promise((resolve, reject) => {
+            try {
+                markdownEditor = new Vditor('noteSource', {
+                    cdn: 'https://cdn.jsdelivr.net/npm/vditor@4.0.1',
+                    mode: 'ir',
+                    theme: window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'classic',
+                    cache: { enable: false },
+                    toolbar: [],
+                    toolbarConfig: { hide: true },
+                    minHeight: 500,
+                    placeholder: '开始记录，支持 Markdown…',
+                    input: updateNoteStatus,
+                    after: () => {
+                        const input = noteSource.querySelector('.vditor-ir [contenteditable="true"]');
+                        input.setAttribute('aria-label', 'Markdown 笔记内容');
+                        input.setAttribute('role', 'textbox');
+                        input.setAttribute('aria-multiline', 'true');
+                        resolve();
+                    }
+                });
+            } catch (error) {
+                reject(error);
+            }
+        }).catch((error) => {
+            editorReady = null;
+            throw error;
+        });
+    }
+    return editorReady;
+}
+
+function hasUnsavedNote() {
+    return Boolean(activeNote && noteSnapshot && (
+        noteTitle.value !== noteSnapshot.title || markdownEditor.getValue() !== noteSnapshot.source
+    ));
+}
+
+function updateNoteStatus() {
+    if (!activeNote || !noteSnapshot || savingNote) return;
+    noteSaveStatus.textContent = hasUnsavedNote() ? '未保存' : (activeNote.updatedAt ? '已保存' : '草稿');
+}
+
+function closeNoteEditor() {
+    noteViewVersion++;
+    activeNote = null;
+    noteSnapshot = null;
+    noteEditor.hidden = true;
+}
+
+function resetScrollPosition() {
+    window.scrollTo(0, 0);
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    noteSource?.querySelectorAll('.vditor-ir, .vditor-reset').forEach((element) => {
+        element.scrollTop = 0;
+        element.scrollLeft = 0;
+    });
+}
+
+async function openNote(record) {
+    const version = ++noteViewVersion;
+    activeNote = null;
+    noteSnapshot = null;
+    hideEmptyState();
+    pageHeader.hidden = true;
+    contentDiv.classList.remove('show');
+    noteEditor.hidden = false;
+    noteSaveStatus.textContent = '正在加载编辑器…';
+    noteSave.disabled = true;
+    resetScrollPosition();
+    try {
+        await ensureNoteEditor();
+        if (version !== noteViewVersion) return;
+        activeNote = record;
+        noteTitle.value = record.editorTitle ?? record.title;
+        markdownEditor.setValue(record.source, true);
+        // 使用编辑器规范化后的原文作比较，避免换行格式变化造成误报。
+        noteSnapshot = { title: noteTitle.value, source: markdownEditor.getValue() };
+        setActiveHistoryId(record.source.trim() ? record.id : null);
+        noteSave.disabled = false;
+        updateNoteStatus();
+        markdownEditor.focus();
+        resetScrollPosition();
+    } catch (error) {
+        if (version === noteViewVersion) noteSaveStatus.textContent = '编辑器加载失败，请刷新页面重试';
+    }
+}
+
+async function saveNote() {
+    if (!activeNote || savingNote) return false;
+    const source = markdownEditor.getValue();
+    if (!source.trim()) {
+        noteSaveStatus.textContent = '请输入笔记内容后保存';
+        return false;
+    }
+    const now = new Date();
+    const timestamp = [now.getMonth() + 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds()]
+        .map((part) => String(part).padStart(2, '0')).join('');
+    const title = noteTitle.value.trim() || `未命名笔记-${timestamp}`;
+    const record = {
+        ...activeNote,
+        title,
+        editorTitle: title,
+        customTitle: title,
+        source,
+        updatedAt: Date.now()
+    };
+    savingNote = true;
+    noteSave.disabled = true;
+    noteTitle.disabled = true;
+    markdownEditor.disabled();
+    noteSaveStatus.textContent = '保存中…';
+    try {
+        await updateHistoryRecord(record.id, () => record);
+        activeNote = record;
+        noteTitle.value = title;
+        noteSnapshot = { title, source };
+        setActiveHistoryId(record.id);
+        noteSaveStatus.textContent = '已保存';
+        if (!historyPanel.hidden) await refreshHistory();
+        return true;
+    } catch (error) {
+        noteSaveStatus.textContent = '保存失败，请检查浏览器存储空间后重试';
+        return false;
+    } finally {
+        savingNote = false;
+        noteSave.disabled = false;
+        noteTitle.disabled = false;
+        markdownEditor.enable();
+    }
+}
+
+async function confirmLeaveNote() {
+    if (savingNote || noteLeaveDialog.open) return false;
+    if (!hasUnsavedNote()) return true;
+    document.getElementById('noteLeaveStatus').textContent = '';
+    noteLeaveDialog.returnValue = 'cancel';
+    noteLeaveDialog.showModal();
+    return new Promise((resolve) => {
+        noteLeaveDialog.addEventListener('close', () => {
+            resolve(['saved', 'discard'].includes(noteLeaveDialog.returnValue));
+        }, { once: true });
+    });
+}
+
+noteLeaveCancel.addEventListener('click', () => noteLeaveDialog.close('cancel'));
+noteLeaveDiscard.addEventListener('click', () => noteLeaveDialog.close('discard'));
+noteLeaveSave.addEventListener('click', async () => {
+    noteLeaveSave.disabled = noteLeaveDiscard.disabled = noteLeaveCancel.disabled = true;
+    const saved = await saveNote();
+    noteLeaveSave.disabled = noteLeaveDiscard.disabled = noteLeaveCancel.disabled = false;
+    if (saved) noteLeaveDialog.close('saved');
+    else document.getElementById('noteLeaveStatus').textContent = noteSaveStatus.textContent;
+});
+noteLeaveDialog.addEventListener('cancel', (event) => {
+    if (savingNote) event.preventDefault();
+});
+
+document.getElementById('newNote').addEventListener('click', async () => {
+    if (activeNote && !hasUnsavedNote() && !markdownEditor.getValue().trim()) {
+        if (window.innerWidth <= 600) setHistoryOpen(false);
+        markdownEditor.focus();
+        return;
+    }
+    if (!await confirmLeaveNote()) return;
+    const now = Date.now();
+    await openNote({
+        id: `note:${now}:${Math.random().toString(36).slice(2)}`,
+        kind: 'note', title: '', source: '',
+        fileName: '笔记.md', mimeType: 'text/markdown', createdAt: now, readAt: now
+    });
+    if (window.innerWidth <= 600) setHistoryOpen(false);
+});
+noteTitle.addEventListener('input', updateNoteStatus);
+noteSave.addEventListener('click', () => void saveNote());
+document.addEventListener('keydown', (event) => {
+    if (activeNote && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        if (!noteLeaveDialog.open) void saveNote();
+    }
+});
+window.addEventListener('beforeunload', (event) => {
+    if (!hasUnsavedNote()) return;
+    event.preventDefault();
+    event.returnValue = '';
+});
 
 function openHistoryDb() {
     if (!historyDbPromise) {
@@ -199,18 +403,30 @@ historyList.addEventListener('click', async (event) => {
     if (!item) return;
     const deleting = Boolean(event.target.closest('.history-delete'));
     try {
+        if (savingNote) return;
         if (deleting) {
             await deleteHistoryRecord(item.dataset.id);
+            if (activeNote?.id === item.dataset.id) {
+                closeNoteEditor();
+                contentDiv.classList.remove('show');
+                pageHeader.hidden = false;
+                emptyState.hidden = false;
+            }
             if (activeHistoryId === item.dataset.id) setActiveHistoryId(null);
             await refreshHistory();
             return;
         }
+        if (activeNote?.id === item.dataset.id) return;
+        if (!await confirmLeaveNote()) return;
         const record = await getHistoryRecord(item.dataset.id);
         if (!record) {
             await refreshHistory();
             return;
         }
-        if (renderFile(record.source, record.fileName, record.mimeType)) {
+        if (record.kind === 'note') {
+            await openNote(record);
+            if (window.innerWidth <= 600) setHistoryOpen(false);
+        } else if (renderFile(record.source, record.fileName, record.mimeType)) {
             setActiveHistoryId(record.id);
             await saveRead(record);
         }
@@ -322,8 +538,16 @@ historyRenameForm.addEventListener('submit', async (event) => {
     try {
         await updateHistoryRecord(renamingHistoryId, (record) => {
             if (!record) throw new Error('这条历史记录已不存在，请取消后重新打开阅读历史');
-            return { ...record, title, customTitle: title };
+            const renamed = { ...record, title, customTitle: title };
+            if (record.kind === 'note') renamed.editorTitle = title;
+            return renamed;
         });
+        if (activeNote?.id === renamingHistoryId) {
+            activeNote = { ...activeNote, title, customTitle: title, editorTitle: title };
+            noteTitle.value = title;
+            noteSnapshot.title = title;
+            updateNoteStatus();
+        }
         await refreshHistory();
         historyRenameDialog.close();
     } catch (error) {
@@ -467,6 +691,7 @@ marked.setOptions({
  */
 function renderMarkdown(markdown) {
     try {
+        closeNoteEditor();
         hideEmptyState();
         contentDiv.classList.remove('code-mode');
 
@@ -482,6 +707,7 @@ function renderMarkdown(markdown) {
                 hljs.highlightElement(code);
             });
         }
+        resetScrollPosition();
         return true;
     } catch (error) {
         showError('Markdown 解析失败: ' + error.message);
@@ -511,6 +737,7 @@ function formatCode(source, extension) {
  * 以代码模式展示文件，使用 textContent 保留缩进并避免把代码当成 HTML。
  */
 function renderCode(source, fileName, extension) {
+    closeNoteEditor();
     hideEmptyState();
     pageHeader.hidden = true;
 
@@ -543,6 +770,7 @@ function renderCode(source, fileName, extension) {
     if (window.hljs) {
         hljs.highlightElement(code);
     }
+    resetScrollPosition();
     return true;
 }
 
@@ -562,6 +790,7 @@ function renderFile(source, fileName, mimeType = '') {
  * @param {string} message - 错误信息
  */
 function showError(message) {
+    closeNoteEditor();
     hideEmptyState();
     pageHeader.hidden = false;
     setActiveHistoryId(null);
@@ -572,30 +801,34 @@ function showError(message) {
     contentDiv.replaceChildren(error);
     contentDiv.classList.remove('code-mode');
     contentDiv.classList.add('show');
+    resetScrollPosition();
 }
 
 /**
  * 显示加载状态
  */
 function showLoading() {
+    closeNoteEditor();
     hideEmptyState();
     setActiveHistoryId(null);
 
     contentDiv.innerHTML = '<div class="loading">正在加载...</div>';
     contentDiv.classList.remove('code-mode');
     contentDiv.classList.add('show');
+    resetScrollPosition();
 }
 
 /**
  * 处理文件上传
  * @param {Event} event - 文件选择事件
  */
-function handleFileUpload(event) {
+async function handleFileUpload(event) {
     const file = event.target.files[0];
 
     if (!file) {
         return;
     }
+    if (!await confirmLeaveNote()) return;
 
     if (!isSupportedFile(file.name, file.type)) {
         showError('暂不支持该文件格式，请选择 Markdown、代码或纯文本文件');
@@ -618,7 +851,8 @@ function handleFileUpload(event) {
     reader.readAsText(file);
 }
 
-function openLocalFile(file, source) {
+async function openLocalFile(file, source) {
+    if (!await confirmLeaveNote()) return;
     const id = `file:${file.name}:${file.size}:${file.lastModified}`;
     if (!renderFile(source, file.name, file.type)) return;
     setActiveHistoryId(id);
@@ -636,6 +870,7 @@ function openLocalFile(file, source) {
  * @param {string} url - 文件的 URL
  */
 async function loadFromUrl(url) {
+    if (!await confirmLeaveNote()) return;
     if (!url.trim()) {
         showError('请输入有效的 URL');
         return;
@@ -663,6 +898,7 @@ async function loadFromUrl(url) {
 
         const content = await response.text();
         const contentType = response.headers.get('content-type') || '';
+        if (!await confirmLeaveNote()) return;
         if (!renderFile(content, finalUrl, contentType)) return;
         const id = `url:${finalUrl}`;
         setActiveHistoryId(id);
@@ -753,7 +989,8 @@ function isFileDrag(event) {
 }
 
 // 处理文件
-function handleDropFile(file) {
+async function handleDropFile(file) {
+    if (!await confirmLeaveNote()) return;
     if (!isSupportedFile(file.name, file.type)) {
         showError('暂不支持该文件格式，请选择 Markdown、代码或纯文本文件');
         return;
@@ -837,8 +1074,9 @@ document.addEventListener('paste', function(event) {
     for (const item of clipboardData.items) {
         if (item.kind === 'string'
             && (item.type === 'text/plain' || item.type === 'text/markdown')) {
-            item.getAsString(function(text) {
+            item.getAsString(async function(text) {
                 if (text) {
+                    if (!await confirmLeaveNote()) return;
                     if (!renderMarkdown(text)) return;
                     const title = `粘贴内容 ${new Date().toLocaleString('zh-CN')}`;
                     const id = `paste:${Date.now()}:${Math.random()}`;

@@ -3,17 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>万能预览 / Universal Preview</title>
+    <title>笔记 - notes</title>
     <link rel="icon" href="favicon.ico">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vditor@4.0.1/dist/index.css">
     <link rel="stylesheet" href="css/style.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.11.1/styles/github.min.css" media="(prefers-color-scheme: light)">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.11.1/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.11.1/lib/common.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/vditor@4.0.1/dist/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.11.1/highlight.min.js"></script>
 </head>
 <body>
     <div class="app-shell">
         <nav class="activity-bar" aria-label="工具栏">
+            <button id="newNote" class="activity-button" type="button" aria-label="新建笔记" aria-controls="noteEditor" title="新建笔记">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M8 10h3M8 14h5M8 18h5M18 2v6M15 5h6"></path>
+                </svg>
+            </button>
             <button id="historyToggle" class="activity-button" type="button" aria-label="阅读历史" aria-controls="historyPanel" aria-expanded="false" title="阅读历史">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M6 2.75h8l4 4V21.25H6a2 2 0 0 1-2-2V4.75a2 2 0 0 1 2-2Z"></path>
@@ -44,6 +51,14 @@
 
                 <!-- 显示区域 -->
                 <div id="content" class="markdown-body"></div>
+                <section id="noteEditor" class="note-editor" aria-label="笔记编辑器" hidden>
+                    <div class="note-toolbar">
+                        <input id="noteTitle" class="note-title" type="text" aria-label="笔记标题" placeholder="标题" autocomplete="off">
+                        <button id="noteSave" type="button" disabled>保存</button>
+                    </div>
+                    <div class="note-meta"><span>Markdown</span><span id="noteSaveStatus" role="status"></span></div>
+                    <div id="noteSource" class="note-source"></div>
+                </section>
             </div>
         </main>
     </div>
@@ -63,6 +78,17 @@
                 <button id="historyRenameSave" type="submit">保存</button>
             </div>
         </form>
+    </dialog>
+
+    <dialog id="noteLeaveDialog" class="history-rename-dialog" aria-labelledby="noteLeaveHeading">
+        <h2 id="noteLeaveHeading">保存笔记？</h2>
+        <p>当前笔记有未保存的修改，是否保存后离开？</p>
+        <p id="noteLeaveStatus" class="history-rename-error" role="status"></p>
+        <div class="history-rename-actions">
+            <button id="noteLeaveCancel" type="button">取消</button>
+            <button id="noteLeaveDiscard" type="button">不保存</button>
+            <button id="noteLeaveSave" type="button">保存</button>
+        </div>
     </dialog>
 
     <script src="js/script.js"></script>
