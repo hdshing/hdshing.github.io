@@ -28,15 +28,34 @@ const HISTORY_DB_NAME = 'universal-preview-history';
 const HISTORY_STORE_NAME = 'files';
 let historyDbPromise;
 let activeHistoryId = null;
+let isViewingHistoryRecord = false;
+const goHomeButton = document.getElementById('goHome');
+const notePreview = document.getElementById('notePreview');
+const notePreviewTitle = document.getElementById('notePreviewTitle');
+const notePreviewContent = document.getElementById('notePreviewContent');
+const noteEdit = document.getElementById('noteEdit');
 const noteEditor = document.getElementById('noteEditor');
 const noteTitle = document.getElementById('noteTitle');
 const noteSource = document.getElementById('noteSource');
 const noteSave = document.getElementById('noteSave');
+const noteClose = document.getElementById('noteClose');
 const noteSaveStatus = document.getElementById('noteSaveStatus');
+const toast = document.getElementById('toast');
+const toastIcon = document.getElementById('toastIcon');
+const toastMessage = document.getElementById('toastMessage');
+const settingsButton = document.getElementById('settingsButton');
+const settingsDialog = document.getElementById('settingsDialog');
+const settingsClose = document.getElementById('settingsClose');
+const renameShortcutBox = document.getElementById('renameShortcutBox');
+const renameShortcutEdit = document.getElementById('renameShortcutEdit');
+const renameShortcutError = document.getElementById('renameShortcutError');
+let toastTimer = null;
+let toastHideTimer = null;
 const noteLeaveDialog = document.getElementById('noteLeaveDialog');
 const noteLeaveSave = document.getElementById('noteLeaveSave');
 const noteLeaveDiscard = document.getElementById('noteLeaveDiscard');
 const noteLeaveCancel = document.getElementById('noteLeaveCancel');
+let previewingNote = null;
 let activeNote = null;
 let markdownEditor;
 let editorReady;
@@ -83,16 +102,58 @@ function hasUnsavedNote() {
     ));
 }
 
+function showToast(message, options = {}) {
+    const { type = 'success', duration = 2200 } = typeof options === 'number'
+        ? { duration: options }
+        : options;
+    clearTimeout(toastTimer);
+    clearTimeout(toastHideTimer);
+    toast.classList.toggle('toast-info', type === 'info');
+    toastIcon.textContent = type === 'info' ? '!' : '✓';
+    toastMessage.textContent = message;
+    toast.hidden = false;
+    toast.classList.remove('show');
+    // 强制重排以确保连续触发时过渡动画正常生效。
+    void toast.offsetWidth;
+    toast.classList.add('show');
+    toastTimer = setTimeout(() => {
+        toast.classList.remove('show');
+        toastHideTimer = setTimeout(() => {
+            toast.hidden = true;
+        }, 200);
+    }, duration);
+}
+
 function updateNoteStatus() {
     if (!activeNote || !noteSnapshot || savingNote) return;
-    noteSaveStatus.textContent = hasUnsavedNote() ? '未保存' : (activeNote.updatedAt ? '已保存' : '草稿');
+    noteSaveStatus.textContent = hasUnsavedNote() ? '未保存' : (activeNote.updatedAt ? '编辑中' : '草稿');
 }
 
 function closeNoteEditor() {
     noteViewVersion++;
     activeNote = null;
     noteSnapshot = null;
+    noteClose.hidden = true;
     noteEditor.hidden = true;
+}
+
+function closeNotePreview() {
+    previewingNote = null;
+    notePreview.hidden = true;
+    notePreviewTitle.textContent = '';
+    notePreviewContent.replaceChildren();
+}
+
+function showHome() {
+    closeNoteEditor();
+    closeNotePreview();
+    isViewingHistoryRecord = false;
+    setActiveHistoryId(null);
+    contentDiv.replaceChildren();
+    contentDiv.classList.remove('show', 'code-mode');
+    pageHeader.hidden = false;
+    emptyState.hidden = false;
+    resetScrollPosition();
 }
 
 function resetScrollPosition() {
@@ -105,16 +166,48 @@ function resetScrollPosition() {
     });
 }
 
-async function openNote(record) {
+function openNotePreview(record, { fromHistory = false } = {}) {
+    try {
+        const html = marked.parse(record.source || '');
+        closeNoteEditor();
+        hideEmptyState();
+        pageHeader.hidden = true;
+        contentDiv.classList.remove('show', 'code-mode');
+        previewingNote = record;
+        isViewingHistoryRecord = fromHistory;
+        notePreviewTitle.textContent = record.editorTitle ?? record.title ?? '未命名笔记';
+        notePreviewContent.innerHTML = html;
+        if (window.hljs) {
+            notePreviewContent.querySelectorAll('pre code').forEach((code) => {
+                hljs.highlightElement(code);
+            });
+        }
+        notePreview.hidden = false;
+        enhanceRenderedLinks(notePreviewContent);
+        setActiveHistoryId(record.id);
+        resetScrollPosition();
+        return true;
+    } catch (error) {
+        showError('Markdown 解析失败: ' + error.message);
+        return false;
+    }
+}
+
+async function openNote(record, { fromHistory = false } = {}) {
     const version = ++noteViewVersion;
+    closeNotePreview();
+    isViewingHistoryRecord = fromHistory;
     activeNote = null;
     noteSnapshot = null;
     hideEmptyState();
     pageHeader.hidden = true;
     contentDiv.classList.remove('show');
     noteEditor.hidden = false;
+    const canClose = Boolean(fromHistory || record.updatedAt);
     noteSaveStatus.textContent = '正在加载编辑器…';
     noteSave.disabled = true;
+    noteClose.hidden = !canClose;
+    noteClose.disabled = true;
     resetScrollPosition();
     try {
         await ensureNoteEditor();
@@ -126,15 +219,19 @@ async function openNote(record) {
         noteSnapshot = { title: noteTitle.value, source: markdownEditor.getValue() };
         setActiveHistoryId(record.source.trim() ? record.id : null);
         noteSave.disabled = false;
+        noteClose.disabled = false;
         updateNoteStatus();
         markdownEditor.focus();
         resetScrollPosition();
     } catch (error) {
-        if (version === noteViewVersion) noteSaveStatus.textContent = '编辑器加载失败，请刷新页面重试';
+        if (version === noteViewVersion) {
+            isViewingHistoryRecord = false;
+            noteSaveStatus.textContent = '编辑器加载失败，请刷新页面重试';
+        }
     }
 }
 
-async function saveNote() {
+async function saveNote({ previewAfterSave = false } = {}) {
     if (!activeNote || savingNote) return false;
     const source = markdownEditor.getValue();
     if (!source.trim()) {
@@ -155,16 +252,21 @@ async function saveNote() {
     };
     savingNote = true;
     noteSave.disabled = true;
+    noteClose.disabled = true;
     noteTitle.disabled = true;
     markdownEditor.disabled();
     noteSaveStatus.textContent = '保存中…';
+    let savedRecord = null;
     try {
         await updateHistoryRecord(record.id, () => record);
+        savedRecord = record;
         activeNote = record;
         noteTitle.value = title;
         noteSnapshot = { title, source };
         setActiveHistoryId(record.id);
-        noteSaveStatus.textContent = '已保存';
+        noteClose.hidden = false;
+        noteSaveStatus.textContent = '编辑中';
+        showToast('保存成功');
         if (!historyPanel.hidden) await refreshHistory();
         return true;
     } catch (error) {
@@ -173,8 +275,12 @@ async function saveNote() {
     } finally {
         savingNote = false;
         noteSave.disabled = false;
+        noteClose.disabled = false;
         noteTitle.disabled = false;
         markdownEditor.enable();
+        if (previewAfterSave && savedRecord && activeNote?.id === savedRecord.id) {
+            openNotePreview(savedRecord, { fromHistory: true });
+        }
     }
 }
 
@@ -204,6 +310,27 @@ noteLeaveDialog.addEventListener('cancel', (event) => {
     if (savingNote) event.preventDefault();
 });
 
+goHomeButton.addEventListener('click', async () => {
+    if (savingNote) return;
+    if (!await confirmLeaveNote()) return;
+    showHome();
+    if (window.innerWidth <= 600) setHistoryOpen(false);
+});
+
+noteEdit.addEventListener('click', async () => {
+    if (!previewingNote || savingNote) return;
+    const record = previewingNote;
+    const fromHistory = isViewingHistoryRecord;
+    await openNote(record, { fromHistory });
+});
+
+noteClose.addEventListener('click', async () => {
+    if (!activeNote || savingNote) return;
+    if (!await confirmLeaveNote()) return;
+    const record = activeNote;
+    if (record) openNotePreview(record, { fromHistory: true });
+});
+
 document.getElementById('newNote').addEventListener('click', async () => {
     if (activeNote && !hasUnsavedNote() && !markdownEditor.getValue().trim()) {
         if (window.innerWidth <= 600) setHistoryOpen(false);
@@ -220,11 +347,12 @@ document.getElementById('newNote').addEventListener('click', async () => {
     if (window.innerWidth <= 600) setHistoryOpen(false);
 });
 noteTitle.addEventListener('input', updateNoteStatus);
-noteSave.addEventListener('click', () => void saveNote());
+noteSource.addEventListener('input', updateNoteStatus);
+noteSave.addEventListener('click', () => void saveNote({ previewAfterSave: true }));
 document.addEventListener('keydown', (event) => {
     if (activeNote && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (!noteLeaveDialog.open) void saveNote();
+        if (!noteLeaveDialog.open) void saveNote({ previewAfterSave: true });
     }
 });
 window.addEventListener('beforeunload', (event) => {
@@ -349,12 +477,12 @@ async function refreshHistory() {
 
             const time = document.createElement('time');
             time.className = 'history-time';
-            const firstRead = new Date(record.createdAt ?? record.readAt);
-            if (Number.isFinite(firstRead.getTime())) {
-                time.dateTime = firstRead.toISOString();
-                time.textContent = `首次记录：${firstRead.toLocaleString('zh-CN', { hour12: false })}`;
+            const modifiedAt = new Date(record.updatedAt ?? record.createdAt ?? record.readAt);
+            if (Number.isFinite(modifiedAt.getTime())) {
+                time.dateTime = modifiedAt.toISOString();
+                time.textContent = `修改日期：${modifiedAt.toLocaleString('zh-CN', { hour12: false })}`;
             } else {
-                time.textContent = '首次记录时间未知';
+                time.textContent = '修改日期未知';
             }
 
             button.append(title, time);
@@ -372,13 +500,21 @@ async function refreshHistory() {
 async function saveRead(record) {
     try {
         const now = Date.now();
-        await updateHistoryRecord(record.id, (previous) => ({
-            ...record,
-            title: previous?.customTitle ?? record.title,
-            customTitle: previous?.customTitle ?? record.customTitle,
-            createdAt: previous?.createdAt ?? previous?.readAt ?? record.createdAt ?? now,
-            readAt: now
-        }));
+        await updateHistoryRecord(record.id, (previous) => {
+            const createdAt = previous?.createdAt ?? previous?.readAt ?? record.createdAt ?? now;
+            const contentChanged = Boolean(previous && previous.source !== record.source);
+            const updatedAt = contentChanged
+                ? now
+                : (previous?.updatedAt ?? record.updatedAt ?? createdAt);
+            return {
+                ...record,
+                title: previous?.customTitle ?? record.title,
+                customTitle: previous?.customTitle ?? record.customTitle,
+                createdAt,
+                updatedAt,
+                readAt: now
+            };
+        });
         if (!historyPanel.hidden) await refreshHistory();
     } catch (error) {
         historyStatus.hidden = false;
@@ -406,17 +542,19 @@ historyList.addEventListener('click', async (event) => {
         if (savingNote) return;
         if (deleting) {
             await deleteHistoryRecord(item.dataset.id);
-            if (activeNote?.id === item.dataset.id) {
-                closeNoteEditor();
-                contentDiv.classList.remove('show');
-                pageHeader.hidden = false;
-                emptyState.hidden = false;
+            if (activeNote?.id === item.dataset.id || previewingNote?.id === item.dataset.id) {
+                showHome();
+            } else if (activeHistoryId === item.dataset.id) {
+                isViewingHistoryRecord = false;
+                setActiveHistoryId(null);
             }
-            if (activeHistoryId === item.dataset.id) setActiveHistoryId(null);
             await refreshHistory();
             return;
         }
-        if (activeNote?.id === item.dataset.id) return;
+        if (previewingNote?.id === item.dataset.id) {
+            if (window.innerWidth <= 600) setHistoryOpen(false);
+            return;
+        }
         if (!await confirmLeaveNote()) return;
         const record = await getHistoryRecord(item.dataset.id);
         if (!record) {
@@ -424,9 +562,11 @@ historyList.addEventListener('click', async (event) => {
             return;
         }
         if (record.kind === 'note') {
-            await openNote(record);
-            if (window.innerWidth <= 600) setHistoryOpen(false);
+            if (openNotePreview(record, { fromHistory: true }) && window.innerWidth <= 600) {
+                setHistoryOpen(false);
+            }
         } else if (renderFile(record.source, record.fileName, record.mimeType)) {
+            isViewingHistoryRecord = true;
             setActiveHistoryId(record.id);
             await saveRead(record);
         }
@@ -519,6 +659,27 @@ historyRenameInput.addEventListener('input', () => {
     historyRenameError.hidden = true;
     historyRenameInput.removeAttribute('aria-invalid');
 });
+async function renameHistoryRecord(id, title) {
+    const now = Date.now();
+    await updateHistoryRecord(id, (record) => {
+        if (!record) throw new Error('这条历史记录已不存在，请取消后重新打开阅读历史');
+        const renamed = { ...record, title, customTitle: title, updatedAt: now };
+        if (record.kind === 'note') renamed.editorTitle = title;
+        return renamed;
+    });
+    if (activeNote?.id === id) {
+        activeNote = { ...activeNote, title, customTitle: title, editorTitle: title, updatedAt: now };
+        noteTitle.value = title;
+        noteSnapshot.title = title;
+        updateNoteStatus();
+    }
+    if (previewingNote?.id === id) {
+        previewingNote = { ...previewingNote, title, customTitle: title, editorTitle: title, updatedAt: now };
+        notePreviewTitle.textContent = title;
+    }
+    if (!historyPanel.hidden) await refreshHistory();
+}
+
 historyRenameForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (savingHistoryName || !renamingHistoryId) return;
@@ -536,19 +697,7 @@ historyRenameForm.addEventListener('submit', async (event) => {
     historyRenameSave.disabled = true;
     historyRenameSave.textContent = '保存中…';
     try {
-        await updateHistoryRecord(renamingHistoryId, (record) => {
-            if (!record) throw new Error('这条历史记录已不存在，请取消后重新打开阅读历史');
-            const renamed = { ...record, title, customTitle: title };
-            if (record.kind === 'note') renamed.editorTitle = title;
-            return renamed;
-        });
-        if (activeNote?.id === renamingHistoryId) {
-            activeNote = { ...activeNote, title, customTitle: title, editorTitle: title };
-            noteTitle.value = title;
-            noteSnapshot.title = title;
-            updateNoteStatus();
-        }
-        await refreshHistory();
+        await renameHistoryRecord(renamingHistoryId, title);
         historyRenameDialog.close();
     } catch (error) {
         historyRenameError.textContent = `重命名失败：${error.message || '请检查浏览器存储设置后重试'}`;
@@ -559,6 +708,251 @@ historyRenameForm.addEventListener('submit', async (event) => {
         historyRenameCancel.disabled = false;
         historyRenameSave.disabled = false;
         historyRenameSave.textContent = '保存';
+    }
+});
+
+// 设置弹窗与自定义快捷键（支持选中文本直接重命名当前文件）。
+const SHORTCUTS_STORAGE_KEY = 'universal-preview-shortcuts';
+const DEFAULT_SHORTCUTS = {
+    renameSelection: { ctrl: false, alt: true, shift: false, code: 'KeyN', key: 'N' }
+};
+const SHORTCUT_PUNCTUATION = {
+    Minus: '-',
+    Equal: '=',
+    BracketLeft: '[',
+    BracketRight: ']',
+    Backslash: '\\',
+    Semicolon: ';',
+    Quote: "'",
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+    Backquote: '`'
+};
+const MODIFIER_KEYS = new Set(['Control', 'Alt', 'Shift', 'Meta', 'OS']);
+
+function isValidShortcut(value) {
+    return Boolean(
+        value
+        && typeof value === 'object'
+        && (value.ctrl || value.alt)
+        && typeof value.key === 'string'
+        && value.key.trim()
+    );
+}
+
+function loadShortcuts() {
+    try {
+        const raw = localStorage.getItem(SHORTCUTS_STORAGE_KEY);
+        if (!raw) return { renameSelection: { ...DEFAULT_SHORTCUTS.renameSelection } };
+        const parsed = JSON.parse(raw);
+        if (parsed && Object.hasOwn(parsed, 'renameSelection')) {
+            if (parsed.renameSelection === null) return { renameSelection: null };
+            if (isValidShortcut(parsed.renameSelection)) {
+                return {
+                    renameSelection: {
+                        ctrl: Boolean(parsed.renameSelection.ctrl),
+                        alt: Boolean(parsed.renameSelection.alt),
+                        shift: Boolean(parsed.renameSelection.shift),
+                        code: typeof parsed.renameSelection.code === 'string' ? parsed.renameSelection.code : '',
+                        key: parsed.renameSelection.key
+                    }
+                };
+            }
+        }
+    } catch (error) {
+        // 隐私模式或数据损坏时回退至默认快捷键。
+    }
+    return { renameSelection: { ...DEFAULT_SHORTCUTS.renameSelection } };
+}
+
+function saveShortcuts() {
+    try {
+        localStorage.setItem(SHORTCUTS_STORAGE_KEY, JSON.stringify(shortcuts));
+    } catch (error) {
+        // 无法持久化时仍保留当前会话内的修改。
+    }
+}
+
+function formatShortcut(shortcut) {
+    if (!shortcut) return '未设置';
+    return [
+        shortcut.ctrl ? 'Ctrl' : '',
+        shortcut.alt ? 'Alt' : '',
+        shortcut.shift ? 'Shift' : '',
+        shortcut.key
+    ].filter(Boolean).join(' + ');
+}
+
+function extractShortcutKey(event) {
+    if (MODIFIER_KEYS.has(event.key)) return null;
+    if (event.key === 'Process' && !event.code) return null;
+    const code = event.code || '';
+    if (/^Key[A-Z]$/.test(code)) return { code, key: code.slice(3) };
+    if (/^Digit[0-9]$/.test(code)) return { code, key: code.slice(5) };
+    if (/^F([1-9]|1[0-2])$/.test(code)) return { code, key: code };
+    if (code === 'Space' || event.key === ' ') return { code: 'Space', key: 'Space' };
+    if (Object.hasOwn(SHORTCUT_PUNCTUATION, code)) {
+        return { code, key: SHORTCUT_PUNCTUATION[code] };
+    }
+    if (!event.key || MODIFIER_KEYS.has(event.key)) return null;
+    const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
+    return { code, key };
+}
+
+function matchesShortcut(event, shortcut) {
+    if (!shortcut || event.metaKey) return false;
+    if (event.ctrlKey !== Boolean(shortcut.ctrl)) return false;
+    if (event.altKey !== Boolean(shortcut.alt)) return false;
+    if (event.shiftKey !== Boolean(shortcut.shift)) return false;
+    if (shortcut.code && event.code) {
+        return event.code === shortcut.code;
+    }
+    return Boolean(event.key) && event.key.toUpperCase() === shortcut.key.toUpperCase();
+}
+
+function getSelectedRenameText() {
+    let text = window.getSelection()?.toString() || '';
+    if (!text) {
+        const active = document.activeElement;
+        if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
+            const start = active.selectionStart;
+            const end = active.selectionEnd;
+            if (typeof start === 'number' && typeof end === 'number' && start !== end) {
+                text = active.value.slice(start, end);
+            }
+        }
+    }
+    return text.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+const shortcuts = loadShortcuts();
+let recordingShortcut = false;
+
+function renderShortcutBox() {
+    const label = formatShortcut(shortcuts.renameSelection);
+    renameShortcutBox.textContent = label;
+    renameShortcutBox.classList.toggle('empty', !shortcuts.renameSelection);
+    renameShortcutBox.classList.remove('recording', 'invalid');
+    renameShortcutError.hidden = true;
+    renameShortcutError.textContent = '';
+}
+
+function startShortcutRecording() {
+    recordingShortcut = true;
+    renameShortcutBox.textContent = '请输入快捷键…';
+    renameShortcutBox.classList.remove('empty', 'invalid');
+    renameShortcutBox.classList.add('recording');
+    renameShortcutError.hidden = true;
+    renameShortcutError.textContent = '';
+    renameShortcutBox.focus();
+}
+
+function stopShortcutRecording() {
+    recordingShortcut = false;
+    renderShortcutBox();
+}
+
+renderShortcutBox();
+
+settingsButton.addEventListener('click', () => {
+    closeHistoryContextMenu();
+    renderShortcutBox();
+    settingsDialog.showModal();
+});
+settingsClose.addEventListener('click', () => settingsDialog.close());
+settingsDialog.addEventListener('cancel', (event) => {
+    if (recordingShortcut) {
+        event.preventDefault();
+        stopShortcutRecording();
+    }
+});
+settingsDialog.addEventListener('close', () => {
+    stopShortcutRecording();
+    settingsButton.focus();
+});
+settingsDialog.addEventListener('click', (event) => {
+    if (event.target === settingsDialog) settingsDialog.close();
+});
+
+renameShortcutEdit.addEventListener('pointerdown', (event) => {
+    // 阻止点击编辑按钮时先触发输入框失焦取消录制。
+    event.preventDefault();
+});
+renameShortcutEdit.addEventListener('click', () => startShortcutRecording());
+renameShortcutBox.addEventListener('click', () => startShortcutRecording());
+renameShortcutBox.addEventListener('blur', () => {
+    if (recordingShortcut) stopShortcutRecording();
+});
+renameShortcutBox.addEventListener('keydown', (event) => {
+    if (!recordingShortcut) {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            startShortcutRecording();
+        }
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (event.key === 'Escape' && !event.ctrlKey && !event.altKey) {
+        stopShortcutRecording();
+        return;
+    }
+    if ((event.key === 'Backspace' || event.key === 'Delete')
+        && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        shortcuts.renameSelection = null;
+        saveShortcuts();
+        stopShortcutRecording();
+        showToast('已清除快捷键', { type: 'info' });
+        return;
+    }
+    if (MODIFIER_KEYS.has(event.key) || (event.key === 'Process' && !event.code)) {
+        return;
+    }
+    if (!event.ctrlKey && !event.altKey) {
+        renameShortcutBox.classList.add('invalid');
+        renameShortcutError.textContent = '必须以 Ctrl 键或 Alt 键开头';
+        renameShortcutError.hidden = false;
+        return;
+    }
+    const extracted = extractShortcutKey(event);
+    if (!extracted) return;
+    shortcuts.renameSelection = {
+        ctrl: event.ctrlKey,
+        alt: event.altKey,
+        shift: event.shiftKey,
+        code: extracted.code,
+        key: extracted.key
+    };
+    saveShortcuts();
+    stopShortcutRecording();
+    showToast('快捷键已更新');
+});
+
+document.addEventListener('keydown', async (event) => {
+    if (recordingShortcut || settingsDialog.open || historyRenameDialog.open || noteLeaveDialog.open) return;
+    if (savingHistoryName || savingNote) return;
+    if (!matchesShortcut(event, shortcuts.renameSelection)) return;
+    event.preventDefault();
+    if (!activeHistoryId) {
+        showToast('当前没有可重命名的文件', { type: 'info' });
+        return;
+    }
+    const title = getSelectedRenameText();
+    if (!title) {
+        showToast('请先选中要设为文件名的文字', { type: 'info' });
+        return;
+    }
+    savingHistoryName = true;
+    try {
+        await renameHistoryRecord(activeHistoryId, title);
+        const shortTitle = title.length > 24 ? `${title.slice(0, 24)}…` : title;
+        showToast(`已重命名为「${shortTitle}」`);
+    } catch (error) {
+        showToast('重命名失败，请重试', { type: 'info' });
+    } finally {
+        savingHistoryName = false;
     }
 });
 
@@ -685,13 +1079,178 @@ marked.setOptions({
     xhtml: false            // 不强制 XHTML 合规
 });
 
+const IMAGE_URL_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif|jfif|tiff?)$/i;
+
+function isImageUrl(href) {
+    const trimmed = (href || '').trim();
+    if (!trimmed || trimmed.startsWith('#')) return false;
+    if (/^data:image\//i.test(trimmed)) return true;
+    try {
+        const url = new URL(trimmed, window.location.href);
+        if (!['http:', 'https:', 'blob:', 'file:'].includes(url.protocol)) return false;
+        return IMAGE_URL_EXT_RE.test(url.pathname);
+    } catch (error) {
+        return false;
+    }
+}
+
+function getContentInnerWidth(container) {
+    if (!container) return 800;
+    const style = window.getComputedStyle(container);
+    const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const width = container.clientWidth - padX;
+    return width > 0 ? width : (container.parentElement?.clientWidth || 800);
+}
+
+function createImageLinkWidget(anchor, container) {
+    const href = anchor.getAttribute('href') || '';
+    const widget = document.createElement('span');
+    widget.className = 'image-link-widget mode-image';
+
+    const stage = document.createElement('span');
+    stage.className = 'image-link-stage';
+
+    const img = document.createElement('img');
+    img.src = href;
+    img.alt = anchor.textContent.trim() || '图片预览';
+    img.loading = 'lazy';
+
+    const controls = document.createElement('span');
+    controls.className = 'image-link-controls';
+
+    const widthSelect = document.createElement('select');
+    widthSelect.className = 'image-width-select';
+    widthSelect.setAttribute('aria-label', '图片宽度百分比');
+    for (let pct = 10; pct <= 100; pct += 10) {
+        const option = document.createElement('option');
+        option.value = String(pct);
+        option.textContent = `${pct}%`;
+        widthSelect.appendChild(option);
+    }
+    widthSelect.value = '50';
+
+    const divider = document.createElement('span');
+    divider.className = 'image-controls-divider';
+    divider.setAttribute('aria-hidden', 'true');
+
+    const toLinkBtn = document.createElement('button');
+    toLinkBtn.className = 'image-to-link-btn';
+    toLinkBtn.type = 'button';
+    toLinkBtn.title = '切换为文字链接';
+    toLinkBtn.setAttribute('aria-label', '切换为文字链接');
+    toLinkBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>';
+
+    controls.append(widthSelect, divider, toLinkBtn);
+    stage.append(img, controls);
+
+    const textWrap = document.createElement('span');
+    textWrap.className = 'image-link-text-wrap';
+
+    const toImageBtn = document.createElement('button');
+    toImageBtn.className = 'link-to-image-btn';
+    toImageBtn.type = 'button';
+    toImageBtn.title = '预览图片';
+    toImageBtn.setAttribute('aria-label', '预览图片');
+    toImageBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>';
+
+    anchor.replaceWith(widget);
+    textWrap.append(anchor, toImageBtn);
+    widget.append(stage, textWrap);
+
+    let customPercent = null;
+    let loadFailed = false;
+
+    function applySize() {
+        if (customPercent !== null) {
+            stage.style.width = `${customPercent}%`;
+            widthSelect.value = String(customPercent);
+            return;
+        }
+        if (img.naturalWidth > 0) {
+            const contentWidth = getContentInnerWidth(container);
+            if (img.naturalWidth < contentWidth * 0.5) {
+                stage.style.width = `${img.naturalWidth}px`;
+                const snapped = Math.max(10, Math.min(100, Math.round((img.naturalWidth / contentWidth) * 10) * 10));
+                widthSelect.value = String(snapped);
+            } else {
+                stage.style.width = '50%';
+                widthSelect.value = '50';
+            }
+        }
+    }
+
+    widthSelect.addEventListener('change', () => {
+        const pct = Number(widthSelect.value);
+        if (Number.isFinite(pct) && pct >= 10 && pct <= 100) {
+            customPercent = pct;
+            stage.style.width = `${pct}%`;
+        }
+    });
+
+    img.addEventListener('load', () => {
+        loadFailed = false;
+        toImageBtn.title = '预览图片';
+        toImageBtn.setAttribute('aria-label', '预览图片');
+        applySize();
+    });
+    img.addEventListener('error', () => {
+        loadFailed = true;
+        widget.classList.remove('mode-image');
+        widget.classList.add('mode-link');
+        toImageBtn.title = '图片加载失败，点击重试预览';
+        toImageBtn.setAttribute('aria-label', '图片加载失败，点击重试预览');
+    });
+
+    if (img.complete && img.naturalWidth > 0) {
+        applySize();
+    }
+
+    toLinkBtn.addEventListener('click', () => {
+        widget.classList.remove('mode-image');
+        widget.classList.add('mode-link');
+    });
+    toImageBtn.addEventListener('click', () => {
+        widget.classList.remove('mode-link');
+        widget.classList.add('mode-image');
+        toImageBtn.title = '预览图片';
+        toImageBtn.setAttribute('aria-label', '预览图片');
+        if (loadFailed) {
+            loadFailed = false;
+            img.src = href;
+        } else if (customPercent !== null) {
+            stage.style.width = `${customPercent}%`;
+            widthSelect.value = String(customPercent);
+        } else if (img.complete && img.naturalWidth > 0) {
+            applySize();
+        }
+    });
+
+    return widget;
+}
+
+function enhanceRenderedLinks(container) {
+    if (!container) return;
+    Array.from(container.querySelectorAll('a[href]')).forEach((anchor) => {
+        if (anchor.closest('.image-link-widget') || anchor.querySelector('img')) return;
+        const href = (anchor.getAttribute('href') || '').trim();
+        if (!href || href.startsWith('#') || /^(mailto|javascript):/i.test(href)) return;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        if (isImageUrl(href)) {
+            createImageLinkWidget(anchor, container);
+        }
+    });
+}
+
 /**
  * 渲染 Markdown 内容到页面
  * @param {string} markdown - Markdown 文本内容
  */
 function renderMarkdown(markdown) {
     try {
+        isViewingHistoryRecord = false;
         closeNoteEditor();
+        closeNotePreview();
         hideEmptyState();
         contentDiv.classList.remove('code-mode');
 
@@ -700,6 +1259,7 @@ function renderMarkdown(markdown) {
         pageHeader.hidden = true;
         contentDiv.innerHTML = html;
         contentDiv.classList.add('show');
+        enhanceRenderedLinks(contentDiv);
 
         // Markdown 内的围栏代码块也使用相同的语法高亮。
         if (window.hljs) {
@@ -737,7 +1297,9 @@ function formatCode(source, extension) {
  * 以代码模式展示文件，使用 textContent 保留缩进并避免把代码当成 HTML。
  */
 function renderCode(source, fileName, extension) {
+    isViewingHistoryRecord = false;
     closeNoteEditor();
+    closeNotePreview();
     hideEmptyState();
     pageHeader.hidden = true;
 
@@ -790,7 +1352,9 @@ function renderFile(source, fileName, mimeType = '') {
  * @param {string} message - 错误信息
  */
 function showError(message) {
+    isViewingHistoryRecord = false;
     closeNoteEditor();
+    closeNotePreview();
     hideEmptyState();
     pageHeader.hidden = false;
     setActiveHistoryId(null);
@@ -808,7 +1372,9 @@ function showError(message) {
  * 显示加载状态
  */
 function showLoading() {
+    isViewingHistoryRecord = false;
     closeNoteEditor();
+    closeNotePreview();
     hideEmptyState();
     setActiveHistoryId(null);
 
@@ -1054,7 +1620,13 @@ document.addEventListener('drop', function(event) {
 // 粘贴支持
 document.addEventListener('paste', function(event) {
     // 在重命名输入框等可编辑区域中保留正常的粘贴行为。
-    if (event.target.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (target?.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+    // 打开已有历史缓存记录阅读时，禁止页面级粘贴（含文件与文本）覆盖当前内容。
+    if (isViewingHistoryRecord) {
+        event.preventDefault();
+        return;
+    }
     const clipboardData = event.clipboardData;
     if (!clipboardData) return;
 
@@ -1076,7 +1648,9 @@ document.addEventListener('paste', function(event) {
             && (item.type === 'text/plain' || item.type === 'text/markdown')) {
             item.getAsString(async function(text) {
                 if (text) {
+                    if (isViewingHistoryRecord) return;
                     if (!await confirmLeaveNote()) return;
+                    if (isViewingHistoryRecord) return;
                     if (!renderMarkdown(text)) return;
                     const title = `粘贴内容 ${new Date().toLocaleString('zh-CN')}`;
                     const id = `paste:${Date.now()}:${Math.random()}`;

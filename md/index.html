@@ -16,17 +16,33 @@
 <body>
     <div class="app-shell">
         <nav class="activity-bar" aria-label="工具栏">
-            <button id="newNote" class="activity-button" type="button" aria-label="新建笔记" aria-controls="noteEditor" title="新建笔记">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M8 10h3M8 14h5M8 18h5M18 2v6M15 5h6"></path>
-                </svg>
-            </button>
-            <button id="historyToggle" class="activity-button" type="button" aria-label="阅读历史" aria-controls="historyPanel" aria-expanded="false" title="阅读历史">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M6 2.75h8l4 4V21.25H6a2 2 0 0 1-2-2V4.75a2 2 0 0 1 2-2Z"></path>
-                    <path d="M14 2.75v4h4M8 12h6M8 16h8"></path>
-                </svg>
-            </button>
+            <div class="activity-bar-top">
+                <button id="historyToggle" class="activity-button" type="button" aria-label="阅读历史" aria-controls="historyPanel" aria-expanded="false" title="阅读历史">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M6 2.75h8l4 4V21.25H6a2 2 0 0 1-2-2V4.75a2 2 0 0 1 2-2Z"></path>
+                        <path d="M14 2.75v4h4M8 12h6M8 16h8"></path>
+                    </svg>
+                </button>
+                <button id="newNote" class="activity-button" type="button" aria-label="新建笔记" aria-controls="noteEditor" title="新建笔记">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M8 10h3M8 14h5M8 18h5M18 2v6M15 5h6"></path>
+                    </svg>
+                </button>
+            </div>
+            <div class="activity-bar-bottom">
+                <button id="goHome" class="activity-button" type="button" aria-label="首页" title="首页">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 10.5L12 3l9 7.5"></path>
+                        <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"></path>
+                    </svg>
+                </button>
+                <button id="settingsButton" class="activity-button" type="button" aria-label="设置" aria-haspopup="dialog" aria-controls="settingsDialog" title="设置">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+                    </svg>
+                </button>
+            </div>
         </nav>
 
         <aside id="historyPanel" class="history-panel" aria-label="阅读历史" hidden>
@@ -51,10 +67,18 @@
 
                 <!-- 显示区域 -->
                 <div id="content" class="markdown-body"></div>
+                <section id="notePreview" class="note-preview" aria-label="笔记预览" hidden>
+                    <div class="note-preview-header">
+                        <h1 id="notePreviewTitle" class="note-preview-title"></h1>
+                        <button id="noteEdit" class="note-edit-button" type="button">编辑</button>
+                    </div>
+                    <div id="notePreviewContent" class="markdown-body note-preview-body"></div>
+                </section>
                 <section id="noteEditor" class="note-editor" aria-label="笔记编辑器" hidden>
                     <div class="note-toolbar">
                         <input id="noteTitle" class="note-title" type="text" aria-label="笔记标题" placeholder="标题" autocomplete="off">
                         <button id="noteSave" type="button" disabled>保存</button>
+                        <button id="noteClose" type="button" hidden>关闭</button>
                     </div>
                     <div class="note-meta"><span>Markdown</span><span id="noteSaveStatus" role="status"></span></div>
                     <div id="noteSource" class="note-source"></div>
@@ -90,6 +114,46 @@
             <button id="noteLeaveSave" type="button">保存</button>
         </div>
     </dialog>
+
+    <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsHeading">
+        <div class="settings-header">
+            <h2 id="settingsHeading">设置</h2>
+            <button id="settingsClose" class="history-close" type="button" aria-label="关闭设置">×</button>
+        </div>
+        <div class="settings-body">
+            <nav class="settings-nav" role="tablist" aria-label="设置项" aria-orientation="vertical">
+                <button class="settings-nav-item active" type="button" role="tab" aria-selected="true" data-section="shortcuts">快捷键</button>
+            </nav>
+            <div class="settings-content" role="tabpanel">
+                <section class="settings-section" data-section="shortcuts">
+                    <div class="settings-item">
+                        <div class="settings-item-info">
+                            <div class="settings-item-title">文件重命名</div>
+                            <p class="settings-item-desc">选中页面文字内容后按下快捷键，将选中文字设为当前文件名称</p>
+                        </div>
+                        <div class="shortcut-field">
+                            <span class="shortcut-label">输入快捷键</span>
+                            <div class="shortcut-control">
+                                <div id="renameShortcutBox" class="shortcut-box" tabindex="0" role="textbox" aria-readonly="true" aria-label="文件重命名快捷键" aria-describedby="renameShortcutError">Alt + N</div>
+                                <button id="renameShortcutEdit" class="shortcut-edit-btn" type="button" aria-label="编辑快捷键" title="编辑快捷键">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M12 20h9"></path>
+                                        <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+                                    </svg>
+                                </button>
+                            </div>
+                            <p id="renameShortcutError" class="shortcut-error" aria-live="polite" hidden></p>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+        <span id="toastIcon" class="toast-icon" aria-hidden="true">✓</span>
+        <span id="toastMessage"></span>
+    </div>
 
     <script src="js/script.js"></script>
 </body>

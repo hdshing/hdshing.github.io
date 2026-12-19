@@ -55,12 +55,15 @@ body {
 }
 
 .activity-bar {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
     flex: 0 0 56px;
     align-self: flex-start;
     position: sticky;
     top: 0;
     height: 100vh;
-    padding-top: 12px;
+    padding: 12px 0;
     background: var(--card-bg);
     border-right: 1px solid var(--border-color);
 }
@@ -99,7 +102,10 @@ body {
 .history-context-menu button:focus-visible,
 .history-rename-dialog button:focus-visible,
 .history-rename-dialog input:focus-visible,
-.history-resize:focus-visible {
+.history-resize:focus-visible,
+.settings-nav-item:focus-visible,
+.shortcut-box:focus-visible,
+.shortcut-edit-btn:focus-visible {
     outline: 2px solid var(--text-secondary);
     outline-offset: -3px;
 }
@@ -423,6 +429,72 @@ body.resizing-history {
     margin: 0 auto;
 }
 
+.note-preview {
+    min-width: 0;
+    padding: 32px;
+    border-radius: 12px;
+    background: var(--card-bg);
+    box-shadow: var(--shadow);
+}
+
+.note-preview[hidden] {
+    display: none;
+}
+
+.note-preview-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 16px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.note-preview-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text-color);
+    overflow-wrap: anywhere;
+}
+
+.note-edit-button {
+    flex: 0 0 auto;
+    padding: 6px 14px;
+    border: 1px solid var(--primary-color);
+    border-radius: 6px;
+    background: var(--primary-color);
+    color: #fff;
+    font: inherit;
+    cursor: pointer;
+}
+
+.note-edit-button:hover {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+}
+
+.note-edit-button:focus-visible {
+    outline: 2px solid var(--text-secondary);
+    outline-offset: -3px;
+}
+
+.markdown-body.note-preview-body {
+    display: block;
+    min-height: 0;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.markdown-body.note-preview-body > :first-child {
+    margin-top: 0;
+}
+
 .note-editor {
     min-width: 0;
     padding: 24px;
@@ -467,6 +539,14 @@ body.resizing-history {
 .note-toolbar button:disabled {
     opacity: 0.6;
     cursor: wait;
+}
+
+.note-toolbar button[hidden] {
+    display: none;
+}
+
+#noteClose:hover:not(:disabled) {
+    background: var(--border-color);
 }
 
 .note-meta {
@@ -905,6 +985,186 @@ input[type="file"]:hover {
     border-radius: 8px;
 }
 
+/* 内容区图片链接预览与交互控件 */
+.image-link-widget {
+    max-width: 100%;
+}
+
+.image-link-widget.mode-image {
+    display: block;
+    width: 100%;
+    margin: 8px 0;
+}
+
+.image-link-widget.mode-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    vertical-align: baseline;
+}
+
+.image-link-stage {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    line-height: 0;
+    vertical-align: top;
+}
+
+.image-link-widget.mode-link .image-link-stage {
+    display: none;
+}
+
+.image-link-widget.mode-image .image-link-text-wrap {
+    display: none;
+}
+
+.image-link-stage img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+}
+
+.image-link-controls {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px;
+    border-radius: 7px;
+    background: rgba(24, 24, 27, 0.5);
+    color: #ffffff;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    backdrop-filter: blur(6px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.16s ease;
+}
+
+.image-link-stage:hover .image-link-controls,
+.image-link-stage:focus-within .image-link-controls {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.image-width-select {
+    appearance: none;
+    -webkit-appearance: none;
+    field-sizing: content;
+    width: auto;
+    padding: 2px 16px 2px 4px;
+    border: 0;
+    border-radius: 4px;
+    background-color: transparent;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 2px center;
+    background-size: 12px 12px;
+    color: #ffffff;
+    font: inherit;
+    font-size: 0.78rem;
+    text-align: right;
+    text-align-last: right;
+    cursor: pointer;
+}
+
+.image-width-select:hover,
+.image-width-select:focus {
+    outline: none;
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+.image-width-select option {
+    background: var(--card-bg);
+    color: var(--text-color);
+}
+
+.image-controls-divider {
+    width: 1px;
+    height: 14px;
+    background: rgba(255, 255, 255, 0.25);
+}
+
+.image-to-link-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #ffffff;
+    cursor: pointer;
+}
+
+.image-to-link-btn:hover {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.image-to-link-btn svg {
+    width: 15px;
+    height: 15px;
+}
+
+.image-link-text-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+}
+
+.image-link-text-wrap a {
+    word-break: break-all;
+}
+
+.link-to-image-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+    background: var(--card-bg);
+    color: var(--text-secondary);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.image-link-text-wrap:hover .link-to-image-btn,
+.image-link-text-wrap:focus-within .link-to-image-btn {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.link-to-image-btn:hover {
+    border-color: var(--primary-color);
+    color: var(--primary-color);
+}
+
+.link-to-image-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+@media (hover: none) {
+    .image-link-controls,
+    .link-to-image-btn {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
 .markdown-body table {
     width: 100%;
     border-collapse: collapse;
@@ -961,6 +1221,9 @@ footer a {
 
 /* 响应式设计 */
 @media (max-width: 600px) {
+    .note-preview {
+        padding: 20px;
+    }
     .note-editor {
         padding: 16px;
     }
@@ -1062,4 +1325,285 @@ footer a {
 .drag-overlay-content p {
     font-size: 1rem;
     opacity: 0.8;
+}
+
+/* 顶部轻量提示 */
+.toast {
+    position: fixed;
+    top: 20px;
+    left: 50%;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border: 1px solid #bbf7d0;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #166534;
+    font-size: 0.9rem;
+    font-weight: 500;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+    pointer-events: none;
+    opacity: 0;
+    transform: translateX(-50%) translateY(-10px);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast[hidden] {
+    display: none;
+}
+
+.toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+}
+
+.toast-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #16a34a;
+    color: #ffffff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.toast.toast-info {
+    border-color: var(--border-color);
+    background: var(--card-bg);
+    color: var(--text-color);
+}
+
+.toast.toast-info .toast-icon {
+    background: var(--text-secondary);
+    color: var(--card-bg);
+}
+
+@media (prefers-color-scheme: dark) {
+    .toast {
+        border-color: #2f5e3e;
+        background: #1f2d24;
+        color: #86efac;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    }
+
+    .toast-icon {
+        background: #22c55e;
+        color: #0f1a13;
+    }
+
+    .toast.toast-info {
+        border-color: var(--border-color);
+        background: var(--card-bg);
+        color: var(--text-color);
+    }
+
+    .toast.toast-info .toast-icon {
+        background: var(--text-secondary);
+        color: var(--card-bg);
+    }
+}
+
+/* 设置弹窗 */
+.settings-dialog {
+    width: min(640px, calc(100vw - 32px));
+    max-height: min(520px, calc(100vh - 32px));
+    margin: auto;
+    padding: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--card-bg);
+    color: var(--text-color);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+}
+
+.settings-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.settings-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.35);
+}
+
+.settings-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.settings-header h2 {
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.settings-body {
+    display: flex;
+    flex: 1;
+    min-height: 300px;
+    overflow: hidden;
+}
+
+.settings-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 0 0 156px;
+    padding: 12px 8px;
+    border-right: 1px solid var(--border-color);
+    background: var(--bg-color);
+}
+
+.settings-nav-item {
+    padding: 9px 14px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 0.9rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.settings-nav-item:hover {
+    color: var(--text-color);
+}
+
+.settings-nav-item.active {
+    background: var(--history-active-bg);
+    color: var(--text-color);
+    font-weight: 500;
+}
+
+.settings-content {
+    flex: 1;
+    min-width: 0;
+    padding: 24px;
+    overflow-y: auto;
+}
+
+.settings-item-title {
+    font-size: 0.98rem;
+    font-weight: 600;
+    color: var(--text-color);
+}
+
+.settings-item-desc {
+    margin-top: 4px;
+    color: var(--text-secondary);
+    font-size: 0.84rem;
+    line-height: 1.5;
+}
+
+.shortcut-field {
+    margin-top: 16px;
+}
+
+.shortcut-label {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.shortcut-control {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.shortcut-box {
+    position: relative;
+    min-width: 190px;
+    max-width: 260px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border-bottom: 2px solid transparent;
+    background: var(--bg-color);
+    color: var(--text-color);
+    font-size: 0.92rem;
+    line-height: 1.4;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.shortcut-box.empty,
+.shortcut-box.recording {
+    color: var(--text-secondary);
+}
+
+.shortcut-box.recording {
+    border-bottom-color: var(--primary-color);
+    outline: none;
+}
+
+.shortcut-box.invalid {
+    border-bottom-color: #c62828;
+}
+
+.shortcut-edit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.shortcut-edit-btn:hover {
+    background: var(--bg-color);
+    color: var(--text-color);
+}
+
+.shortcut-edit-btn svg {
+    width: 18px;
+    height: 18px;
+}
+
+.shortcut-error {
+    margin-top: 6px;
+    color: #c62828;
+    font-size: 0.82rem;
+}
+
+@media (prefers-color-scheme: dark) {
+    .shortcut-box.invalid {
+        border-bottom-color: #f87171;
+    }
+
+    .shortcut-error {
+        color: #f87171;
+    }
+}
+
+@media (max-width: 600px) {
+    .settings-body {
+        flex-direction: column;
+    }
+
+    .settings-nav {
+        flex: 0 0 auto;
+        flex-direction: row;
+        border-right: 0;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .settings-content {
+        padding: 18px;
+    }
 }
