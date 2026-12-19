@@ -23,23 +23,52 @@ let contextHistoryItem = null;
 let renamingHistoryId = null;
 let savingHistoryName = false;
 
-// IndexedDB 保存文件原文，容量由浏览器管理，适合缓存较大的文本文件。
+// IndexedDB 保存文件原文与本地目录句柄，容量由浏览器管理。
 const HISTORY_DB_NAME = 'universal-preview-history';
+const HISTORY_DB_VERSION = 2;
 const HISTORY_STORE_NAME = 'files';
+const WORKSPACE_STORE_NAME = 'workspace';
+const SAVED_DIRECTORY_ID = 'last-directory';
 let historyDbPromise;
 let activeHistoryId = null;
+let activeLocalKey = null;
 let isViewingHistoryRecord = false;
+const cacheSection = document.getElementById('cacheSection');
+const cacheSectionToggle = document.getElementById('cacheSectionToggle');
+const localSection = document.getElementById('localSection');
+const localSectionToggle = document.getElementById('localSectionToggle');
+const localSectionActions = document.getElementById('localSectionActions');
+const localOpenFolderAction = document.getElementById('localOpenFolderAction');
+const localRefreshAction = document.getElementById('localRefreshAction');
+const localCloseAction = document.getElementById('localCloseAction');
+const localEmptyState = document.getElementById('localEmptyState');
+const openLocalFolderBtn = document.getElementById('openLocalFolderBtn');
+const openLocalFileBtn = document.getElementById('openLocalFileBtn');
+const restoreLocalFolderBtn = document.getElementById('restoreLocalFolderBtn');
+const localStatusMsg = document.getElementById('localStatusMsg');
+const localTreeWrap = document.getElementById('localTreeWrap');
+const localRootHeader = document.getElementById('localRootHeader');
+const localTree = document.getElementById('localTree');
+const localTreeEmpty = document.getElementById('localTreeEmpty');
 const goHomeButton = document.getElementById('goHome');
 const notePreview = document.getElementById('notePreview');
 const notePreviewTitle = document.getElementById('notePreviewTitle');
+const notePreviewMeta = document.getElementById('notePreviewMeta');
 const notePreviewContent = document.getElementById('notePreviewContent');
 const noteEdit = document.getElementById('noteEdit');
 const noteEditor = document.getElementById('noteEditor');
 const noteTitle = document.getElementById('noteTitle');
+const noteMetaType = document.getElementById('noteMetaType');
 const noteSource = document.getElementById('noteSource');
+const codeEditorTextarea = document.getElementById('codeEditorTextarea');
 const noteSave = document.getElementById('noteSave');
 const noteClose = document.getElementById('noteClose');
 const noteSaveStatus = document.getElementById('noteSaveStatus');
+const IGNORED_LOCAL_DIRS = new Set(['.git', 'node_modules', '.svn', '.hg', '.idea', '.vscode', 'dist', 'build', '__pycache__']);
+let localRootHandle = null;
+let localSingleEntries = [];
+let savedDirectoryRecord = null;
+let localWorkspaceInitialized = false;
 const toast = document.getElementById('toast');
 const toastIcon = document.getElementById('toastIcon');
 const toastMessage = document.getElementById('toastMessage');
@@ -96,9 +125,18 @@ function ensureNoteEditor() {
     return editorReady;
 }
 
+function isEditingCodeFile() {
+    return Boolean(activeNote && activeNote.kind === 'local-file' && !activeNote.isMarkdown);
+}
+
+function getCurrentEditorSource() {
+    if (isEditingCodeFile()) return codeEditorTextarea.value;
+    return markdownEditor ? markdownEditor.getValue() : '';
+}
+
 function hasUnsavedNote() {
     return Boolean(activeNote && noteSnapshot && (
-        noteTitle.value !== noteSnapshot.title || markdownEditor.getValue() !== noteSnapshot.source
+        noteTitle.value !== noteSnapshot.title || getCurrentEditorSource() !== noteSnapshot.source
     ));
 }
 
@@ -129,10 +167,26 @@ function updateNoteStatus() {
     noteSaveStatus.textContent = hasUnsavedNote() ? '未保存' : (activeNote.updatedAt ? '编辑中' : '草稿');
 }
 
+function resizeCodeEditor() {
+    if (codeEditorTextarea.hidden) return;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
+    codeEditorTextarea.style.height = 'auto';
+    codeEditorTextarea.style.height = `${Math.max(codeEditorTextarea.scrollHeight + 2, 0)}px`;
+    window.scrollTo(scrollX, scrollY);
+}
+
 function closeNoteEditor() {
     noteViewVersion++;
     activeNote = null;
     noteSnapshot = null;
+    noteTitle.readOnly = false;
+    noteMetaType.textContent = 'Markdown';
+    noteSource.hidden = false;
+    codeEditorTextarea.hidden = true;
+    codeEditorTextarea.disabled = false;
+    codeEditorTextarea.value = '';
+    codeEditorTextarea.style.height = '';
     noteClose.hidden = true;
     noteEditor.hidden = true;
 }
@@ -141,6 +195,8 @@ function closeNotePreview() {
     previewingNote = null;
     notePreview.hidden = true;
     notePreviewTitle.textContent = '';
+    notePreviewMeta.hidden = true;
+    notePreviewMeta.textContent = '';
     notePreviewContent.replaceChildren();
 }
 
@@ -149,6 +205,7 @@ function showHome() {
     closeNotePreview();
     isViewingHistoryRecord = false;
     setActiveHistoryId(null);
+    setActiveLocalKey(null);
     contentDiv.replaceChildren();
     contentDiv.classList.remove('show', 'code-mode');
     pageHeader.hidden = false;
@@ -168,33 +225,68 @@ function resetScrollPosition() {
 
 function openNotePreview(record, { fromHistory = false } = {}) {
     try {
-        const html = marked.parse(record.source || '');
+        const isLocal = record.kind === 'local-file';
+        const isMd = !isLocal || Boolean(record.isMarkdown);
+        const html = isMd ? marked.parse(record.source || '') : '';
         closeNoteEditor();
         hideEmptyState();
         pageHeader.hidden = true;
         contentDiv.classList.remove('show', 'code-mode');
         previewingNote = record;
         isViewingHistoryRecord = fromHistory;
-        notePreviewTitle.textContent = record.editorTitle ?? record.title ?? '未命名笔记';
-        notePreviewContent.innerHTML = html;
-        if (window.hljs) {
-            notePreviewContent.querySelectorAll('pre code').forEach((code) => {
-                hljs.highlightElement(code);
-            });
+        notePreviewTitle.textContent = isLocal
+            ? (record.fileName || record.title || '未命名文件')
+            : (record.editorTitle ?? record.title ?? '未命名笔记');
+        if (isLocal) {
+            notePreviewMeta.textContent = `本地文件 · ${record.relativePath || record.fileName}`;
+            notePreviewMeta.hidden = false;
+        } else {
+            notePreviewMeta.textContent = '';
+            notePreviewMeta.hidden = true;
         }
-        notePreview.hidden = false;
-        enhanceRenderedLinks(notePreviewContent);
-        setActiveHistoryId(record.id);
+        if (isMd) {
+            notePreviewContent.innerHTML = html;
+            if (window.hljs) {
+                notePreviewContent.querySelectorAll('pre code').forEach((code) => {
+                    hljs.highlightElement(code);
+                });
+            }
+            notePreview.hidden = false;
+            enhanceRenderedLinks(notePreviewContent);
+        } else {
+            const extension = record.extension || getExtension(record.fileName || '');
+            const language = FILE_LANGUAGES[extension] || '';
+            const viewer = document.createElement('div');
+            viewer.className = 'note-preview-code';
+            const pre = document.createElement('pre');
+            const code = document.createElement('code');
+            if (language) code.className = `language-${language}`;
+            code.textContent = formatCode(record.source || '', extension);
+            pre.appendChild(code);
+            viewer.appendChild(pre);
+            notePreviewContent.replaceChildren(viewer);
+            if (window.hljs) {
+                hljs.highlightElement(code);
+            }
+            notePreview.hidden = false;
+        }
+        if (isLocal) {
+            setActiveLocalKey(record.localKey);
+        } else {
+            setActiveHistoryId(record.id);
+        }
         resetScrollPosition();
         return true;
     } catch (error) {
-        showError('Markdown 解析失败: ' + error.message);
+        showError('预览失败: ' + error.message);
         return false;
     }
 }
 
 async function openNote(record, { fromHistory = false } = {}) {
     const version = ++noteViewVersion;
+    const isLocal = record.kind === 'local-file';
+    const isCodeFile = isLocal && !record.isMarkdown;
     closeNotePreview();
     isViewingHistoryRecord = fromHistory;
     activeNote = null;
@@ -203,21 +295,54 @@ async function openNote(record, { fromHistory = false } = {}) {
     pageHeader.hidden = true;
     contentDiv.classList.remove('show');
     noteEditor.hidden = false;
+    noteTitle.readOnly = isLocal;
     const canClose = Boolean(fromHistory || record.updatedAt);
-    noteSaveStatus.textContent = '正在加载编辑器…';
-    noteSave.disabled = true;
     noteClose.hidden = !canClose;
     noteClose.disabled = true;
+    noteSave.disabled = true;
+
+    if (isCodeFile) {
+        const ext = record.extension || getExtension(record.fileName || '');
+        noteMetaType.textContent = ext ? ext.toUpperCase() : 'TEXT';
+        noteSource.hidden = true;
+        codeEditorTextarea.hidden = false;
+        codeEditorTextarea.disabled = false;
+        activeNote = record;
+        noteTitle.value = record.fileName || record.title;
+        codeEditorTextarea.value = record.source || '';
+        noteSnapshot = { title: noteTitle.value, source: codeEditorTextarea.value };
+        setActiveLocalKey(record.localKey);
+        noteSave.disabled = false;
+        noteClose.disabled = false;
+        updateNoteStatus();
+        resizeCodeEditor();
+        codeEditorTextarea.setSelectionRange(0, 0);
+        codeEditorTextarea.scrollTop = 0;
+        codeEditorTextarea.focus({ preventScroll: true });
+        resetScrollPosition();
+        return;
+    }
+
+    noteMetaType.textContent = 'Markdown';
+    noteSource.hidden = false;
+    codeEditorTextarea.hidden = true;
+    noteSaveStatus.textContent = '正在加载编辑器…';
     resetScrollPosition();
     try {
         await ensureNoteEditor();
         if (version !== noteViewVersion) return;
         activeNote = record;
-        noteTitle.value = record.editorTitle ?? record.title;
+        noteTitle.value = isLocal
+            ? (record.fileName || record.title)
+            : (record.editorTitle ?? record.title);
         markdownEditor.setValue(record.source, true);
         // 使用编辑器规范化后的原文作比较，避免换行格式变化造成误报。
         noteSnapshot = { title: noteTitle.value, source: markdownEditor.getValue() };
-        setActiveHistoryId(record.source.trim() ? record.id : null);
+        if (isLocal) {
+            setActiveLocalKey(record.localKey);
+        } else {
+            setActiveHistoryId(record.source.trim() ? record.id : null);
+        }
         noteSave.disabled = false;
         noteClose.disabled = false;
         updateNoteStatus();
@@ -233,7 +358,51 @@ async function openNote(record, { fromHistory = false } = {}) {
 
 async function saveNote({ previewAfterSave = false } = {}) {
     if (!activeNote || savingNote) return false;
-    const source = markdownEditor.getValue();
+    const isLocal = activeNote.kind === 'local-file';
+    const isCodeFile = isLocal && !activeNote.isMarkdown;
+    const source = getCurrentEditorSource();
+
+    if (isLocal) {
+        savingNote = true;
+        noteSave.disabled = true;
+        noteClose.disabled = true;
+        if (isCodeFile) codeEditorTextarea.disabled = true;
+        else markdownEditor.disabled();
+        noteSaveStatus.textContent = '保存中…';
+        let savedRecord = null;
+        try {
+            const granted = await ensureHandlePermission(activeNote.fileHandle, 'readwrite');
+            if (!granted) {
+                noteSaveStatus.textContent = '未获得写入权限，无法保存';
+                showToast('未获得写入权限，无法保存', { type: 'info' });
+                return false;
+            }
+            const writable = await activeNote.fileHandle.createWritable();
+            await writable.write(source);
+            await writable.close();
+            savedRecord = { ...activeNote, source, updatedAt: Date.now() };
+            activeNote = savedRecord;
+            noteSnapshot = { title: noteTitle.value, source };
+            setActiveLocalKey(savedRecord.localKey);
+            noteClose.hidden = false;
+            noteSaveStatus.textContent = '编辑中';
+            showToast('保存成功');
+            return true;
+        } catch (error) {
+            noteSaveStatus.textContent = `保存失败：${error.message || '无法写入本地文件'}`;
+            return false;
+        } finally {
+            savingNote = false;
+            noteSave.disabled = false;
+            noteClose.disabled = false;
+            if (isCodeFile) codeEditorTextarea.disabled = false;
+            else markdownEditor.enable();
+            if (previewAfterSave && savedRecord && activeNote?.id === savedRecord.id) {
+                openNotePreview(savedRecord, { fromHistory: true });
+            }
+        }
+    }
+
     if (!source.trim()) {
         noteSaveStatus.textContent = '请输入笔记内容后保存';
         return false;
@@ -348,6 +517,22 @@ document.getElementById('newNote').addEventListener('click', async () => {
 });
 noteTitle.addEventListener('input', updateNoteStatus);
 noteSource.addEventListener('input', updateNoteStatus);
+codeEditorTextarea.addEventListener('input', () => {
+    resizeCodeEditor();
+    updateNoteStatus();
+});
+codeEditorTextarea.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    event.preventDefault();
+    const start = codeEditorTextarea.selectionStart;
+    const end = codeEditorTextarea.selectionEnd;
+    codeEditorTextarea.setRangeText('    ', start, end, 'end');
+    resizeCodeEditor();
+    updateNoteStatus();
+});
+window.addEventListener('resize', () => {
+    if (isEditingCodeFile()) resizeCodeEditor();
+});
 noteSave.addEventListener('click', () => void saveNote({ previewAfterSave: true }));
 document.addEventListener('keydown', (event) => {
     if (activeNote && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -364,15 +549,53 @@ window.addEventListener('beforeunload', (event) => {
 function openHistoryDb() {
     if (!historyDbPromise) {
         historyDbPromise = new Promise((resolve, reject) => {
-            const request = indexedDB.open(HISTORY_DB_NAME, 1);
+            const request = indexedDB.open(HISTORY_DB_NAME, HISTORY_DB_VERSION);
             request.onupgradeneeded = () => {
-                request.result.createObjectStore(HISTORY_STORE_NAME, { keyPath: 'id' });
+                const db = request.result;
+                if (!db.objectStoreNames.contains(HISTORY_STORE_NAME)) {
+                    db.createObjectStore(HISTORY_STORE_NAME, { keyPath: 'id' });
+                }
+                if (!db.objectStoreNames.contains(WORKSPACE_STORE_NAME)) {
+                    db.createObjectStore(WORKSPACE_STORE_NAME, { keyPath: 'id' });
+                }
             };
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
         });
     }
     return historyDbPromise;
+}
+
+async function getWorkspaceRecord(id) {
+    const db = await openHistoryDb();
+    return new Promise((resolve, reject) => {
+        const request = db.transaction(WORKSPACE_STORE_NAME, 'readonly')
+            .objectStore(WORKSPACE_STORE_NAME).get(id);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+async function putWorkspaceRecord(record) {
+    const db = await openHistoryDb();
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(WORKSPACE_STORE_NAME, 'readwrite');
+        transaction.objectStore(WORKSPACE_STORE_NAME).put(record);
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error);
+    });
+}
+
+async function deleteWorkspaceRecord(id) {
+    const db = await openHistoryDb();
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(WORKSPACE_STORE_NAME, 'readwrite');
+        transaction.objectStore(WORKSPACE_STORE_NAME).delete(id);
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error);
+    });
 }
 
 async function getHistoryRecord(id) {
@@ -429,6 +652,7 @@ async function deleteHistoryRecord(id) {
 
 function setActiveHistoryId(id) {
     activeHistoryId = id;
+    if (id !== null) setActiveLocalKey(null);
     historyList.querySelectorAll('.history-entry').forEach((item) => {
         const active = item.dataset.id === id;
         item.classList.toggle('active', active);
@@ -437,6 +661,382 @@ function setActiveHistoryId(id) {
         else button.removeAttribute('aria-current');
     });
 }
+
+function setActiveLocalKey(key) {
+    activeLocalKey = key;
+    if (key !== null) {
+        activeHistoryId = null;
+        historyList.querySelectorAll('.history-entry').forEach((item) => {
+            item.classList.remove('active');
+            item.querySelector('.history-item')?.removeAttribute('aria-current');
+        });
+    }
+    localTree.querySelectorAll('.local-tree-node[data-key]').forEach((node) => {
+        const active = node.dataset.key === key;
+        node.classList.toggle('active', active);
+        if (active) node.setAttribute('aria-current', 'true');
+        else node.removeAttribute('aria-current');
+    });
+}
+
+function setSectionExpanded(section, toggleBtn, expanded) {
+    section.classList.toggle('collapsed', !expanded);
+    toggleBtn.setAttribute('aria-expanded', String(expanded));
+}
+
+cacheSectionToggle.addEventListener('click', () => {
+    setSectionExpanded(cacheSection, cacheSectionToggle, cacheSection.classList.contains('collapsed'));
+});
+localSectionToggle.addEventListener('click', () => {
+    setSectionExpanded(localSection, localSectionToggle, localSection.classList.contains('collapsed'));
+});
+
+function showLocalStatus(message = '') {
+    localStatusMsg.textContent = message;
+    localStatusMsg.hidden = !message;
+}
+
+async function ensureHandlePermission(handle, mode = 'read') {
+    if (!handle) return false;
+    try {
+        if (typeof handle.queryPermission === 'function') {
+            if (await handle.queryPermission({ mode }) === 'granted') return true;
+        } else {
+            return true;
+        }
+        if (typeof handle.requestPermission === 'function') {
+            return (await handle.requestPermission({ mode })) === 'granted';
+        }
+        return true;
+    } catch (error) {
+        return false;
+    }
+}
+
+async function readDirectoryChildren(dirHandle, parentPath = '') {
+    const dirs = [];
+    const files = [];
+    for await (const [name, handle] of dirHandle.entries()) {
+        const relativePath = parentPath ? `${parentPath}/${name}` : name;
+        if (handle.kind === 'directory') {
+            if (IGNORED_LOCAL_DIRS.has(name) || name.startsWith('.')) continue;
+            dirs.push({ kind: 'directory', name, relativePath, handle });
+        } else if (handle.kind === 'file' && isSupportedFile(name)) {
+            files.push({ kind: 'file', name, relativePath, key: relativePath, handle });
+        }
+    }
+    const compareName = (a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true, sensitivity: 'base' });
+    dirs.sort(compareName);
+    files.sort(compareName);
+    return [...dirs, ...files];
+}
+
+function createTreeIcon(kind) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.7');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.classList.add('local-tree-icon');
+    svg.innerHTML = kind === 'directory'
+        ? '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>'
+        : '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline>';
+    return svg;
+}
+
+function renderLocalTreeEntries(entries, ul, depth = 0) {
+    const fragment = document.createDocumentFragment();
+    for (const entry of entries) {
+        const li = document.createElement('li');
+        li.setAttribute('role', 'treeitem');
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'local-tree-node';
+        btn.style.setProperty('--depth', String(depth));
+        btn.title = entry.relativePath || entry.name;
+
+        const chevron = document.createElement('span');
+        chevron.className = 'local-tree-chevron';
+        chevron.setAttribute('aria-hidden', 'true');
+
+        const icon = createTreeIcon(entry.kind);
+        const label = document.createElement('span');
+        label.className = 'local-tree-name';
+        label.textContent = entry.name;
+
+        btn.append(chevron, icon, label);
+        li.appendChild(btn);
+
+        if (entry.kind === 'directory') {
+            chevron.textContent = '▸';
+            li.setAttribute('aria-expanded', 'false');
+            const childrenUl = document.createElement('ul');
+            childrenUl.className = 'local-tree-children';
+            childrenUl.setAttribute('role', 'group');
+            childrenUl.hidden = true;
+            li.appendChild(childrenUl);
+
+            let loaded = false;
+            btn.addEventListener('click', async () => {
+                const expanding = childrenUl.hidden;
+                if (expanding && !loaded) {
+                    try {
+                        const children = await readDirectoryChildren(entry.handle, entry.relativePath);
+                        if (children.length) {
+                            renderLocalTreeEntries(children, childrenUl, depth + 1);
+                        } else {
+                            const emptyLi = document.createElement('li');
+                            emptyLi.className = 'history-status';
+                            emptyLi.style.padding = `4px 8px 4px ${24 + (depth + 1) * 14}px`;
+                            emptyLi.style.fontSize = '0.78rem';
+                            emptyLi.textContent = '（空文件夹）';
+                            childrenUl.appendChild(emptyLi);
+                        }
+                        loaded = true;
+                    } catch (error) {
+                        showToast('无法读取子目录', { type: 'info' });
+                        return;
+                    }
+                }
+                childrenUl.hidden = !expanding;
+                chevron.textContent = expanding ? '▾' : '▸';
+                li.setAttribute('aria-expanded', String(expanding));
+            });
+        } else {
+            btn.dataset.key = entry.key;
+            if (activeLocalKey === entry.key) {
+                btn.classList.add('active');
+                btn.setAttribute('aria-current', 'true');
+            }
+            btn.addEventListener('click', () => void openLocalWorkspaceFile(entry));
+        }
+
+        fragment.appendChild(li);
+    }
+    ul.replaceChildren(fragment);
+}
+
+function updateLocalEmptyUi() {
+    const hasFolder = Boolean(localRootHandle);
+    const hasSingle = localSingleEntries.length > 0;
+    const hasWorkspace = hasFolder || hasSingle;
+    localEmptyState.hidden = hasWorkspace;
+    localTreeWrap.hidden = !hasWorkspace;
+    localSectionActions.hidden = !hasWorkspace;
+    localRefreshAction.hidden = !hasFolder;
+    if (savedDirectoryRecord && !hasWorkspace) {
+        restoreLocalFolderBtn.textContent = `恢复上次：${savedDirectoryRecord.name}`;
+        restoreLocalFolderBtn.title = savedDirectoryRecord.name;
+        restoreLocalFolderBtn.hidden = false;
+    } else {
+        restoreLocalFolderBtn.hidden = true;
+    }
+}
+
+async function loadLocalDirectory(dirHandle, { persist = true } = {}) {
+    localRootHandle = dirHandle;
+    localSingleEntries = [];
+    if (persist) {
+        savedDirectoryRecord = { id: SAVED_DIRECTORY_ID, name: dirHandle.name, handle: dirHandle };
+        try {
+            await putWorkspaceRecord(savedDirectoryRecord);
+        } catch (error) {
+            // 某些环境可能不支持存储目录句柄，仍可正常使用当前目录。
+        }
+    }
+    showLocalStatus('');
+    updateLocalEmptyUi();
+    localRootHeader.textContent = dirHandle.name;
+    localRootHeader.title = dirHandle.name;
+    localRootHeader.hidden = false;
+    const entries = await readDirectoryChildren(dirHandle);
+    localTree.replaceChildren();
+    if (entries.length) {
+        localTreeEmpty.hidden = true;
+        renderLocalTreeEntries(entries, localTree, 0);
+    } else {
+        localTreeEmpty.hidden = false;
+    }
+}
+
+function renderSingleLocalEntries() {
+    localRootHeader.hidden = true;
+    localTreeEmpty.hidden = true;
+    updateLocalEmptyUi();
+    renderLocalTreeEntries(localSingleEntries, localTree, 0);
+}
+
+async function openLocalWorkspaceFile(entry) {
+    if (savingNote) return;
+    if (previewingNote?.kind === 'local-file' && previewingNote.localKey === entry.key) {
+        if (window.innerWidth <= 600) setHistoryOpen(false);
+        return;
+    }
+    if (!await confirmLeaveNote()) return;
+    try {
+        const granted = await ensureHandlePermission(entry.handle, 'read');
+        if (!granted) {
+            showToast('未获得文件读取权限', { type: 'info' });
+            return;
+        }
+        const file = await entry.handle.getFile();
+        const source = await file.text();
+        const extension = getExtension(entry.name);
+        const record = {
+            id: `local:${entry.key}`,
+            localKey: entry.key,
+            kind: 'local-file',
+            title: entry.name,
+            fileName: entry.name,
+            relativePath: entry.relativePath || entry.name,
+            extension,
+            isMarkdown: MARKDOWN_EXTENSIONS.has(extension),
+            source,
+            fileHandle: entry.handle,
+            updatedAt: file.lastModified || Date.now()
+        };
+        if (openNotePreview(record, { fromHistory: true }) && window.innerWidth <= 600) {
+            setHistoryOpen(false);
+        }
+    } catch (error) {
+        showToast(`无法打开文件：${error.message || '读取失败'}`, { type: 'info' });
+    }
+}
+
+async function pickLocalFolder() {
+    if (typeof window.showDirectoryPicker !== 'function') {
+        showLocalStatus('当前浏览器不支持打开本地文件夹，请使用桌面端 Chrome 或 Edge，并通过 http://localhost 或 HTTPS 访问。');
+        return;
+    }
+    try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        await loadLocalDirectory(dirHandle);
+        setSectionExpanded(localSection, localSectionToggle, true);
+    } catch (error) {
+        if (error?.name !== 'AbortError') {
+            showLocalStatus(`无法打开文件夹：${error.message || '请重试'}`);
+        }
+    }
+}
+
+async function pickLocalFiles() {
+    if (typeof window.showOpenFilePicker !== 'function') {
+        showLocalStatus('当前浏览器不支持直接编辑本地文件，请使用桌面端 Chrome 或 Edge，并通过 http://localhost 或 HTTPS 访问。');
+        return;
+    }
+    try {
+        const handles = await window.showOpenFilePicker({
+            multiple: true,
+            types: [{
+                description: 'Markdown / 代码 / 纯文本文件',
+                accept: {
+                    'text/markdown': ['.md', '.markdown'],
+                    'text/plain': ['.txt', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.py', '.java', '.json', '.html', '.htm', '.xml', '.css', '.scss', '.less', '.yaml', '.yml', '.sh', '.ps1', '.sql', '.c', '.h', '.cpp', '.hpp', '.cs', '.go', '.rs', '.php', '.rb', '.swift', '.kt']
+                }
+            }]
+        });
+        if (!handles.length) return;
+        localRootHandle = null;
+        let firstEntry = null;
+        for (const handle of handles) {
+            const key = `single:${handle.name}`;
+            let entry = localSingleEntries.find((item) => item.key === key);
+            if (!entry) {
+                entry = { kind: 'file', name: handle.name, relativePath: handle.name, key, handle };
+                localSingleEntries.push(entry);
+            } else {
+                entry.handle = handle;
+            }
+            if (!firstEntry) firstEntry = entry;
+        }
+        showLocalStatus('');
+        setSectionExpanded(localSection, localSectionToggle, true);
+        renderSingleLocalEntries();
+        if (firstEntry) await openLocalWorkspaceFile(firstEntry);
+    } catch (error) {
+        if (error?.name !== 'AbortError') {
+            showLocalStatus(`无法打开文件：${error.message || '请重试'}`);
+        }
+    }
+}
+
+async function initLocalWorkspaceState() {
+    if (localWorkspaceInitialized) return;
+    localWorkspaceInitialized = true;
+    const supported = typeof window.showDirectoryPicker === 'function' || typeof window.showOpenFilePicker === 'function';
+    if (!supported) {
+        showLocalStatus('当前环境不支持直接读写本地文件夹，请使用桌面端 Chrome / Edge 通过 http://localhost 或 HTTPS 访问。');
+        return;
+    }
+    try {
+        const record = await getWorkspaceRecord(SAVED_DIRECTORY_ID);
+        if (record && record.handle) {
+            savedDirectoryRecord = record;
+            let granted = false;
+            if (typeof record.handle.queryPermission === 'function') {
+                granted = (await record.handle.queryPermission({ mode: 'readwrite' })) === 'granted'
+                    || (await record.handle.queryPermission({ mode: 'read' })) === 'granted';
+            }
+            if (granted) {
+                await loadLocalDirectory(record.handle, { persist: false });
+            } else {
+                updateLocalEmptyUi();
+            }
+        }
+    } catch (error) {
+        // 忽略无效的旧目录句柄。
+    }
+}
+
+openLocalFolderBtn.addEventListener('click', () => void pickLocalFolder());
+localOpenFolderAction.addEventListener('click', () => void pickLocalFolder());
+openLocalFileBtn.addEventListener('click', () => void pickLocalFiles());
+restoreLocalFolderBtn.addEventListener('click', async () => {
+    if (!savedDirectoryRecord?.handle) return;
+    const granted = await ensureHandlePermission(savedDirectoryRecord.handle, 'readwrite')
+        || await ensureHandlePermission(savedDirectoryRecord.handle, 'read');
+    if (!granted) {
+        showLocalStatus('未获得文件夹访问权限，请重新点击恢复或重新选择文件夹。');
+        return;
+    }
+    try {
+        await loadLocalDirectory(savedDirectoryRecord.handle, { persist: false });
+    } catch (error) {
+        showLocalStatus('上次目录可能已移动或删除，请重新选择文件夹。');
+        savedDirectoryRecord = null;
+        try { await deleteWorkspaceRecord(SAVED_DIRECTORY_ID); } catch (e) {}
+        updateLocalEmptyUi();
+    }
+});
+localRefreshAction.addEventListener('click', async () => {
+    if (!localRootHandle) return;
+    try {
+        await loadLocalDirectory(localRootHandle, { persist: false });
+        showToast('目录已刷新', { type: 'info', duration: 1500 });
+    } catch (error) {
+        showToast('刷新目录失败', { type: 'info' });
+    }
+});
+localCloseAction.addEventListener('click', async () => {
+    if (savingNote) return;
+    const viewingLocal = activeNote?.kind === 'local-file' || previewingNote?.kind === 'local-file';
+    if (viewingLocal && !await confirmLeaveNote()) return;
+    localRootHandle = null;
+    localSingleEntries = [];
+    savedDirectoryRecord = null;
+    try { await deleteWorkspaceRecord(SAVED_DIRECTORY_ID); } catch (error) {}
+    localTree.replaceChildren();
+    localRootHeader.hidden = true;
+    localTreeEmpty.hidden = true;
+    showLocalStatus('');
+    setActiveLocalKey(null);
+    updateLocalEmptyUi();
+    if (viewingLocal) showHome();
+});
 
 async function refreshHistory() {
     closeHistoryContextMenu();
@@ -526,7 +1126,10 @@ function setHistoryOpen(open) {
     if (!open) closeHistoryContextMenu();
     historyPanel.hidden = !open;
     historyToggle.setAttribute('aria-expanded', String(open));
-    if (open) void refreshHistory();
+    if (open) {
+        void refreshHistory();
+        void initLocalWorkspaceState();
+    }
 }
 
 historyToggle.addEventListener('click', () => setHistoryOpen(historyPanel.hidden));
@@ -1249,6 +1852,7 @@ function enhanceRenderedLinks(container) {
 function renderMarkdown(markdown) {
     try {
         isViewingHistoryRecord = false;
+        setActiveLocalKey(null);
         closeNoteEditor();
         closeNotePreview();
         hideEmptyState();
@@ -1298,6 +1902,7 @@ function formatCode(source, extension) {
  */
 function renderCode(source, fileName, extension) {
     isViewingHistoryRecord = false;
+    setActiveLocalKey(null);
     closeNoteEditor();
     closeNotePreview();
     hideEmptyState();
@@ -1353,6 +1958,7 @@ function renderFile(source, fileName, mimeType = '') {
  */
 function showError(message) {
     isViewingHistoryRecord = false;
+    setActiveLocalKey(null);
     closeNoteEditor();
     closeNotePreview();
     hideEmptyState();
@@ -1373,6 +1979,7 @@ function showError(message) {
  */
 function showLoading() {
     isViewingHistoryRecord = false;
+    setActiveLocalKey(null);
     closeNoteEditor();
     closeNotePreview();
     hideEmptyState();

@@ -1,0 +1,10 @@
+{
+  "name": "md-reader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local Markdown and code reader server",
+  "scripts": {
+    "start": "node server.js --open",
+    "dev": "node server.js"
+  }
+}

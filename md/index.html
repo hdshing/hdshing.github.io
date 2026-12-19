@@ -17,7 +17,7 @@
     <div class="app-shell">
         <nav class="activity-bar" aria-label="工具栏">
             <div class="activity-bar-top">
-                <button id="historyToggle" class="activity-button" type="button" aria-label="阅读历史" aria-controls="historyPanel" aria-expanded="false" title="阅读历史">
+                <button id="historyToggle" class="activity-button" type="button" aria-label="资源管理" aria-controls="historyPanel" aria-expanded="false" title="资源管理">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M6 2.75h8l4 4V21.25H6a2 2 0 0 1-2-2V4.75a2 2 0 0 1 2-2Z"></path>
                         <path d="M14 2.75v4h4M8 12h6M8 16h8"></path>
@@ -45,14 +45,59 @@
             </div>
         </nav>
 
-        <aside id="historyPanel" class="history-panel" aria-label="阅读历史" hidden>
+        <aside id="historyPanel" class="history-panel" aria-label="资源管理" hidden>
             <div class="history-header">
-                <h2>阅读历史</h2>
-                <button id="historyClose" class="history-close" type="button" aria-label="关闭阅读历史">×</button>
+                <h2>资源管理</h2>
+                <button id="historyClose" class="history-close" type="button" aria-label="关闭资源管理">×</button>
             </div>
-            <p id="historyStatus" class="history-status" aria-live="polite">暂无阅读记录</p>
-            <ul id="historyList" class="history-list"></ul>
-            <div id="historyResize" class="history-resize" role="separator" aria-label="调整阅读历史宽度" aria-orientation="vertical" aria-valuemin="160" aria-valuemax="560" aria-valuenow="260" tabindex="0"></div>
+            <div class="panel-sections">
+                <section id="cacheSection" class="panel-section">
+                    <div class="panel-section-header">
+                        <button id="cacheSectionToggle" class="panel-section-toggle" type="button" aria-expanded="true" aria-controls="cacheSectionBody">
+                            <span class="panel-chevron" aria-hidden="true">▾</span>
+                            <span>浏览器缓存</span>
+                        </button>
+                    </div>
+                    <div id="cacheSectionBody" class="panel-section-body">
+                        <p id="historyStatus" class="history-status" aria-live="polite">暂无阅读记录</p>
+                        <ul id="historyList" class="history-list"></ul>
+                    </div>
+                </section>
+                <section id="localSection" class="panel-section">
+                    <div class="panel-section-header">
+                        <button id="localSectionToggle" class="panel-section-toggle" type="button" aria-expanded="true" aria-controls="localSectionBody">
+                            <span class="panel-chevron" aria-hidden="true">▾</span>
+                            <span>本地资源管理</span>
+                        </button>
+                        <div id="localSectionActions" class="panel-section-actions" hidden>
+                            <button id="localOpenFolderAction" class="panel-action-btn" type="button" title="切换文件夹" aria-label="切换文件夹">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                            </button>
+                            <button id="localRefreshAction" class="panel-action-btn" type="button" title="刷新目录" aria-label="刷新目录">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                            </button>
+                            <button id="localCloseAction" class="panel-action-btn" type="button" title="关闭本地目录" aria-label="关闭本地目录">×</button>
+                        </div>
+                    </div>
+                    <div id="localSectionBody" class="panel-section-body">
+                        <div id="localEmptyState" class="local-empty">
+                            <p class="local-empty-desc">尚未打开本地文件夹，选择本地文件或文件夹即可预览、编辑并保存。</p>
+                            <div class="local-empty-actions">
+                                <button id="openLocalFolderBtn" class="local-primary-btn" type="button">打开文件夹</button>
+                                <button id="openLocalFileBtn" class="local-secondary-btn" type="button">打开文件</button>
+                                <button id="restoreLocalFolderBtn" class="local-secondary-btn" type="button" hidden></button>
+                            </div>
+                            <p id="localStatusMsg" class="local-status-msg" aria-live="polite" hidden></p>
+                        </div>
+                        <div id="localTreeWrap" class="local-tree-wrap" hidden>
+                            <div id="localRootHeader" class="local-root-header" hidden></div>
+                            <ul id="localTree" class="local-tree" role="tree" aria-label="本地文件列表"></ul>
+                            <p id="localTreeEmpty" class="history-status" hidden>此文件夹暂无支持的文本文件</p>
+                        </div>
+                    </div>
+                </section>
+            </div>
+            <div id="historyResize" class="history-resize" role="separator" aria-label="调整侧边栏宽度" aria-orientation="vertical" aria-valuemin="160" aria-valuemax="560" aria-valuenow="260" tabindex="0"></div>
         </aside>
 
         <main class="workspace">
@@ -69,7 +114,10 @@
                 <div id="content" class="markdown-body"></div>
                 <section id="notePreview" class="note-preview" aria-label="笔记预览" hidden>
                     <div class="note-preview-header">
-                        <h1 id="notePreviewTitle" class="note-preview-title"></h1>
+                        <div class="note-preview-heading">
+                            <h1 id="notePreviewTitle" class="note-preview-title"></h1>
+                            <p id="notePreviewMeta" class="note-preview-meta" hidden></p>
+                        </div>
                         <button id="noteEdit" class="note-edit-button" type="button">编辑</button>
                     </div>
                     <div id="notePreviewContent" class="markdown-body note-preview-body"></div>
@@ -80,8 +128,9 @@
                         <button id="noteSave" type="button" disabled>保存</button>
                         <button id="noteClose" type="button" hidden>关闭</button>
                     </div>
-                    <div class="note-meta"><span>Markdown</span><span id="noteSaveStatus" role="status"></span></div>
+                    <div class="note-meta"><span id="noteMetaType">Markdown</span><span id="noteSaveStatus" role="status"></span></div>
                     <div id="noteSource" class="note-source"></div>
+                    <textarea id="codeEditorTextarea" class="code-editor-textarea" aria-label="文件代码编辑内容" spellcheck="false" hidden></textarea>
                 </section>
             </div>
         </main>
